@@ -13,7 +13,7 @@ const protocolError = readVector('read-invalid-metadata-error.telex');
 const idRecord = 'header=$.["aeon:poem"].interaction\nkind=StringLiteral\nvalue=574f9552-ccce-4611-a742-5adaed4acb9f\n\n';
 const withId = fixture.replace('path=$.message', idRecord + 'path=$.message');
 
-test('HTTP 204 acknowledges admission while the worker is paused', async t => {
+test('HTTP 204 acknowledges admission while the worker is paused', { timeout: 5000 }, async t => {
     const events = new EventEmitter();
     const consumed: string[] = [];
     const { server, resume } = await listenOneWayServer(message => {
@@ -38,7 +38,7 @@ test('HTTP 204 acknowledges admission while the worker is paused', async t => {
     assert.deepEqual(consumed, ['first', 'café']);
 });
 
-test('queue capacity covers waiting and active work', async t => {
+test('queue capacity covers waiting and active work', { timeout: 5000 }, async t => {
     const events = new EventEmitter();
     let release = () => {};
     const held = new Promise<void>(resolve => { release = resolve; });
@@ -75,7 +75,7 @@ test('queue capacity covers waiting and active work', async t => {
     assert.deepEqual(consumed, ['first', 'second', 'third']);
 });
 
-test('a worker rejection releases capacity and does not stop later jobs', async t => {
+test('a worker rejection releases capacity and does not stop later jobs', { timeout: 5000 }, async t => {
     const events = new EventEmitter();
     const { server, resume } = await listenOneWayServer(async message => {
         events.emit('attempt', message);
