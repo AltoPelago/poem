@@ -93,7 +93,13 @@ try {
 
 ### Shared transport limits
 
-All listeners bind IPv4 loopback with up to 16 connections. The three-second admission deadline starts when Node delivers the parsed HTTP request to the handler. Node checks its header and request timers periodically and applies a separate three-second socket inactivity limit. The client default is three seconds. Each document is limited to 16 KiB on the wire, 8 KiB decoded payload, 4 KiB per line, 64 records and path depth 16, with other structural limits from the AES codec. Local values longer than 4,090 UTF-16 code units fail before encoding. The AES codec enforces the exact encoded line length, including multibyte characters and escaping. This profile assumes a trusted local peer and uses no authenticated integrity or confidentiality.
+All listeners bind IPv4 loopback with up to 16 connections and a 4 KiB Node HTTP header limit. The three-second admission deadline starts when Node delivers the parsed HTTP request to the handler. Node checks its header and request timers periodically and applies a separate three-second socket inactivity limit. The client default is three seconds. Each document is limited to 16 KiB on the wire, 8 KiB decoded payload, 4 KiB per line, 64 records and path depth 16, with other structural limits from the AES codec. Local values longer than 4,090 UTF-16 code units fail before encoding. The AES codec enforces the exact encoded line length, including multibyte characters and escaping.
+
+The input checks use complete, malformed, and incomplete HTTP exchanges over loopback. They cover strict UTF-8, explicit AES profile and projection, complete Telex and HTTP framing, and the application dispatch boundary. Resource tests distinguish the wire byte cap from the decoded limits and verify that an invalid message leaves a queue slot available. Across the diagnostic boundary, a valid correlated initiation with extra metadata can receive the fixed POEM error. An oversized record receives an empty HTTP rejection even with disclosure enabled.
+
+### Integrity scope
+
+This profile assumes a trusted local peer and uses no authenticated integrity or confidentiality. The scope test hashes canonical body-only Telex bytes with SHA-256. Changes to protocol, policy, role or correlation leave those bytes and the digest unchanged. POEM validates metadata independently on each exchange and rejects a body-only document where its required metadata is absent. Binding metadata and application content to an authenticated peer is a requirement for a future security-enabled binding.
 
 ## Fixtures
 

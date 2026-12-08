@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import http, { createServer, request, type Server, type ServerResponse } from 'node:http';
+import http, { createServer, request, type IncomingMessage, type RequestOptions, type Server, type ServerResponse } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
+import type { Socket } from 'node:net';
 import { test, type TestContext } from 'node:test';
 import timers from 'node:timers';
 import promiseTimers from 'node:timers/promises';
+import { AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, encodeTelex, parseTelex, type TelexRecord } from '@altopelago/aeon-aes';
 import { listenReadServer, MEDIA_TYPE, readKey } from './http.js';
 import { decodeMessage, encodeMessage, InvalidInitiationMetadata, SINGLE_POLICY } from './poem.js';
 
@@ -100,6 +103,11 @@ const rejectedRequests = [
     ['ambiguous interaction ID', extraMetadata.replace('path=$.key', 'header=$.["aeon:poem"].interaction\nkind=StringLiteral\nvalue=2b315105-b55d-4d9a-870d-df96d45c588b\n\npath=$.key')],
     ['missing projection', missingProjection],
     ['body-only stream', 'telex.aes=1\n\npath=$.key\nkind=StringLiteral\nvalue=welcome\n'],
+    ['defaulted profile', readFixture.replace('profile=aes.complete.v1\n', '')],
+    ['partial profile', readFixture.replace('profile=aes.complete.v1', 'profile=aes.partial.v1')],
+    ['wrong projection', readFixture.replace('projection=aeon.document.v1', 'projection=aeon.other.v1')],
+    ['truncated Telex field', readFixture.slice(0, readFixture.indexOf('value=welcome') + 'value'.length)],
+    ['trailing Telex garbage', readFixture + '\ntrailing garbage\n'],
     ['noncanonical escape in a read key', readFixture.replace('value=welcome', 'value=\\u{77}elcome')],
     ['noncanonical escape in protocol metadata', readFixture.replace('value=poem.v1', 'value=\\u{70}oem.v1')],
 ] as const;
@@ -182,6 +190,194 @@ test('server rejects a transport-only media type before dispatch', async t => {
     assert.equal(await response.text(), '');
 });
 
+test('HTTP metadata and header size are checked before dispatch', { timeout: 5000 }, async t => {
+    const seen: string[] = [];
+    const port = serverPort(t, await listenReadServer(key => { seen.push(key); return 'café'; }, {
+        discloseProtocolErrors: true,
+    }));
+    const cases: [RequestOptions, number][] = [
+        [{ headers: ['content-type', MEDIA_TYPE, 'content-type', MEDIA_TYPE] }, 415],
+        [{ headers: { 'content-type': MEDIA_TYPE, 'content-encoding': 'identity' } }, 415],
+        [{ headers: { 'content-type': MEDIA_TYPE, 'x-padding': 'x'.repeat(4096) } }, 431],
+    ];
+    for (const [options, status] of cases) {
+        const upload = rawUpload(port, Buffer.byteLength(readFixture), options);
+        upload.outgoing.end(readFixture);
+        const received = await upload.result;
+        assert.ok('status' in received, JSON.stringify(received));
+        assert.equal(received.status, status);
+        assert.equal(received.bytes.length, 0);
+        assert.deepEqual(seen, []);
+    }
+    assert.deepEqual(await readKey(port, 'welcome'), { kind: 'application', body: [valueRecord] });
+    assert.deepEqual(seen, ['welcome']);
+});
+
+test('a body-only digest does not bind POEM metadata or satisfy admission', { timeout: 5000 }, async t => {
+    const seen: string[] = [];
+    const port = serverPort(t, await listenReadServer(key => { seen.push(key); return 'café'; }, {
+        discloseProtocolErrors: true,
+    }));
+    const body = bodyOnly(readFixture);
+    const digest = sha256(body);
+    assert.notEqual(sha256(bodyOnly(readFixture.replace('value=welcome', 'value=another'))), digest);
+    for (const altered of [
+        readFixture.replace('value=poem.v1', 'value=poem.v2'),
+        readFixture.replace('value=poem.single.v1', 'value=poem.oneway.v1'),
+        readFixture.replace('value=initiation', 'value=application-response'),
+    ]) {
+        assert.equal(bodyOnly(altered), body);
+        assert.equal(sha256(bodyOnly(altered)), digest);
+        assert.notEqual(sha256(altered), sha256(readFixture));
+        await assertHttpOnlyRejection(await post(port, altered));
+    }
+    await assertHttpOnlyRejection(await post(port, body));
+    const headerlessDocument = encodeTelex(parseTelex(body).records, {
+        profile: COMPLETE_AES_PROFILE, projection: AEON_DOCUMENT_PROJECTION,
+    });
+    assert.throws(() => decodeMessage(Buffer.from(headerlessDocument)), { reason: 'metadata' });
+    await assertHttpOnlyRejection(await post(port, headerlessDocument));
+    assert.deepEqual(seen, []);
+    const good = await post(port, readFixture);
+    assert.equal(good.status, 200);
+    assert.equal(await good.text(), terminalFixture);
+    assert.deepEqual(seen, ['welcome']);
+
+    const peer = await replyServer(t, (interactionId, response) => {
+        const correct = terminalFixture.replace(fixtureId, interactionId);
+        assert.notEqual(interactionId, fixtureId);
+        assert.equal(sha256(bodyOnly(correct)), sha256(bodyOnly(terminalFixture)));
+        assert.notEqual(sha256(correct), sha256(terminalFixture));
+        send(response, terminalFixture);
+    });
+    assert.deepEqual(await readKey(peer, 'welcome'), { kind: 'unknown', reason: 'correlation' });
+});
+
+test('line, decoded byte, record and path depth limits precede application dispatch', { timeout: 5000 }, async t => {
+    const seen: string[] = [];
+    const port = serverPort(t, await listenReadServer(key => { seen.push(key); return 'café'; }, {
+        discloseProtocolErrors: true,
+    }));
+    const lineBoundary = extraMetadata.replace('value=unrecognized-extension', `value=${'é'.repeat(2045)}`);
+    const beyondLine = lineBoundary.replace('value=é', 'value=xé');
+    const reply = await post(port, lineBoundary);
+    assert.equal(reply.status, 200);
+    assert.equal(await reply.text(), metadataError);
+    await assertHttpOnlyRejection(await post(port, beyondLine));
+
+    for (const [atLimit, aboveLimit] of [
+        [decodedPayload(8192), decodedPayload(8193)],
+        [recordCount(64), recordCount(65)],
+        [pathDepth(16), pathDepth(17)],
+    ] as const) {
+        assert.ok(Buffer.byteLength(aboveLimit) < 16_384);
+        const below = await post(port, atLimit);
+        assert.equal(below.status, 200);
+        assert.deepEqual(decodeMessage(new Uint8Array(await below.arrayBuffer())), {
+            policy: SINGLE_POLICY, role: 'application-response', interactionId: fixtureId,
+            body: [{ path: '$.error', kind: 'StringLiteral', value: 'invalid-read' }],
+        });
+        await assertHttpOnlyRejection(await post(port, aboveLimit));
+    }
+    assert.deepEqual(seen, []);
+});
+
+test('wire byte limit rejects an over-limit upload before its final byte', { timeout: 5000 }, async t => {
+    const seen: string[] = [];
+    const server = await listenReadServer(key => { seen.push(key); return 'café'; });
+    const port = serverPort(t, server);
+    const exact = wireSizedRequest(16_384);
+    const accepted = await post(port, exact);
+    assert.equal(accepted.status, 200);
+    assert.match(await accepted.text(), /value=invalid-read\n/u);
+
+    const receiving = once(server, 'request');
+    const upload = rawUpload(port, 16_386);
+    upload.outgoing.write(exact + 'x');
+    const [incoming] = await receiving;
+    assertEmptyRejection(await upload.result, 400);
+    assert.equal(incoming.complete, false);
+    assert.deepEqual(seen, []);
+});
+
+test('a held upload times out without dispatching a complete Telex prefix', { timeout: 6000 }, async t => {
+    const seen: string[] = [];
+    const server = await listenReadServer(key => { seen.push(key); return 'café'; });
+    const port = serverPort(t, server);
+    // Isolate POEM's admission timer from the Node parser and socket timers.
+    server.headersTimeout = 0;
+    server.requestTimeout = 0;
+    server.setTimeout(0);
+    const timersScheduled = t.mock.method(globalThis, 'setTimeout');
+    let timersBeforeAdmission = 0;
+    let admissionDelays: unknown[] = [];
+    const prefix = Buffer.from(readFixture);
+    const delivered = new Promise<{ incoming: IncomingMessage; started: number; bytes: Buffer }>(resolve => {
+        server.prependOnceListener('request', incoming => {
+            const started = performance.now();
+            timersBeforeAdmission = timersScheduled.mock.callCount();
+            const chunks: Buffer[] = [];
+            let size = 0;
+            incoming.on('data', (chunk: Buffer) => {
+                chunks.push(chunk);
+                size += chunk.length;
+                if (size >= prefix.length) resolve({ incoming, started, bytes: Buffer.concat(chunks) });
+            });
+        });
+    });
+    server.once('request', () => {
+        admissionDelays = timersScheduled.mock.calls.slice(timersBeforeAdmission).map(call => call.arguments[1]);
+    });
+    const upload = rawUpload(port, prefix.length + 1, {}, 5_000);
+    upload.outgoing.write(prefix);
+    const observed = await Promise.race([delivered, upload.result]);
+    assert.ok('incoming' in observed, 'the exchange closed before the server received the Telex prefix');
+    assert.deepEqual(observed.bytes, prefix);
+    assert.deepEqual(admissionDelays, [3_000]);
+    assertEmptyRejection(await upload.result, 408);
+    // Allow for Node's timer granularity. An early socket reset is not an admission timeout.
+    assert.ok(performance.now() - observed.started >= 2_990);
+    assert.equal(observed.incoming.complete, false);
+    assert.deepEqual(seen, []);
+    assert.deepEqual(await readKey(port, 'welcome'), { kind: 'application', body: [valueRecord] });
+    assert.deepEqual(seen, ['welcome']);
+});
+
+test('the connection cap denies another upload until an in-flight slot is free', { timeout: 5000 }, async t => {
+    const seen: string[] = [];
+    const server = await listenReadServer(key => { seen.push(key); return 'café'; });
+    const port = serverPort(t, server);
+    const held: ReturnType<typeof rawUpload>[] = [];
+    const sockets: Socket[] = [];
+    const ready = new Promise<void>(resolve => {
+        server.on('request', incoming => {
+            sockets.push(incoming.socket);
+            if (sockets.length === 16) resolve();
+        });
+    });
+    t.after(() => { for (const { outgoing } of held) outgoing.destroy(); });
+    for (let i = 0; i < 16; i++) {
+        const upload = rawUpload(port, Buffer.byteLength(readFixture) + 1, {}, 2500);
+        upload.outgoing.write(readFixture);
+        held.push(upload);
+    }
+    await ready;
+    const extra = rawUpload(port, Buffer.byteLength(readFixture));
+    extra.outgoing.end(readFixture);
+    assert.deepEqual(await extra.result, { error: 'ECONNRESET' });
+    assert.equal(sockets.length, 16);
+    assert.deepEqual(seen, []);
+
+    const firstSocket = sockets[0];
+    assert.ok(firstSocket);
+    // Close an admitted socket and await the receiver observing the freed slot.
+    const socketClosed = once(firstSocket, 'close');
+    firstSocket.destroy();
+    await socketClosed;
+    assert.deepEqual(await readKey(port, 'welcome'), { kind: 'application', body: [valueRecord] });
+    assert.deepEqual(seen, ['welcome']);
+});
+
 const rejectedTerminals = [
     ['protocol', (body: string) => body.replace('value=poem.v1', 'value=poem.v2')],
     ['policy', (body: string) => body.replace('value=poem.single.v1', 'value=poem.oneway.v1')],
@@ -204,8 +400,26 @@ for (const [reason, change] of rejectedTerminals) {
 }
 
 test('invalid UTF-8 cannot complete a read', async t => {
-    const port = await replyServer(t, (_id, response) => send(response, Buffer.from([0xff])));
+    const port = await replyServer(t, (interactionId, response) => {
+        const terminal = Buffer.from(terminalFixture.replace(fixtureId, interactionId));
+        const scalar = terminal.indexOf(Buffer.from('é'));
+        assert.ok(scalar >= 0);
+        terminal[scalar + 1] = 0x28;
+        send(response, terminal);
+    });
     assert.deepEqual(await readKey(port, 'welcome'), { kind: 'unknown', reason: 'representation' });
+});
+
+test('a complete Telex terminal cannot settle an incomplete HTTP response', { timeout: 5000 }, async t => {
+    const port = await replyServer(t, (interactionId, response) => {
+        const terminal = terminalFixture.replace(fixtureId, interactionId);
+        response.writeHead(200, {
+            'content-type': MEDIA_TYPE,
+            'content-length': Buffer.byteLength(terminal) + 1,
+            connection: 'close',
+        }).end(terminal);
+    });
+    assert.deepEqual(await readKey(port, 'welcome'), { kind: 'unknown', reason: 'transport' });
 });
 
 test('noncanonical escapes cannot complete a read', async t => {
@@ -463,6 +677,103 @@ function post(port: number, body: string, contentType = MEDIA_TYPE): Promise<Res
         body,
         signal: AbortSignal.timeout(3_000),
     });
+}
+
+function bodyOnly(input: string): string {
+    return encodeTelex(parseTelex(input).records.filter(record => record.path !== undefined), {
+        profile: COMPLETE_AES_PROFILE,
+    });
+}
+
+function sha256(text: string): string {
+    return createHash('sha256').update(text).digest('hex');
+}
+
+async function assertHttpOnlyRejection(response: Response): Promise<void> {
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('content-type'), null);
+    assert.equal(response.headers.get('content-length'), '0');
+    assert.equal((await response.arrayBuffer()).byteLength, 0);
+}
+
+function encodeReadWith(records: readonly TelexRecord[]): string {
+    return encodeTelex([...parseTelex(readFixture).records, ...records], {
+        profile: COMPLETE_AES_PROFILE,
+        projection: AEON_DOCUMENT_PROJECTION,
+    });
+}
+
+function paddingRecords(values: readonly string[]): TelexRecord[] {
+    return values.map((value, i) => ({ path: `$.padding${i}`, kind: 'StringLiteral', value }));
+}
+
+function wireSizedRequest(bytes: number): string {
+    const prefix = encodeReadWith(paddingRecords(['', '', '', '', '']));
+    // The canonical Telex spelling of U+0001 is five ASCII bytes.
+    const remaining = bytes - Buffer.byteLength(prefix);
+    const padding = '\x01'.repeat(Math.floor(remaining / 25));
+    const body = encodeReadWith(paddingRecords([padding, padding, padding, padding, padding + 'x'.repeat(remaining % 25)]));
+    assert.equal(Buffer.byteLength(body), bytes);
+    return body;
+}
+
+function decodedPayload(bytes: number): string {
+    const empty = encodeReadWith(paddingRecords(['', '', '']));
+    // These records contain plain ASCII field values. The version marker is outside the decoded payload budget.
+    const fixedBytes = empty.split('\n').slice(1).reduce((total, line) => {
+        return line ? total + line.length - line.indexOf('=') - 1 : total;
+    }, 0);
+    return encodeReadWith(paddingRecords(['x'.repeat(3000), 'x'.repeat(3000), 'x'.repeat(bytes - fixedBytes - 6000)]));
+}
+
+function recordCount(count: number): string {
+    const base = parseTelex(readFixture).records.length;
+    return encodeReadWith(paddingRecords(Array.from({ length: count - base }, () => 'x')));
+}
+
+function pathDepth(depth: number): string {
+    const records: TelexRecord[] = [];
+    let path = '$';
+    for (let i = 0; i < depth; i++) {
+        path += '.nested';
+        records.push({ path, kind: 'ObjectNode' });
+    }
+    return encodeReadWith(records);
+}
+
+type RawResult = { status: number; bytes: Buffer } | { error: string };
+
+function assertEmptyRejection(result: RawResult, status: number): void {
+    if ('error' in result) {
+        assert.equal(result.error, 'ECONNRESET');
+    } else {
+        assert.equal(result.status, status);
+        assert.equal(result.bytes.length, 0);
+    }
+}
+
+function rawUpload(port: number, length: number, options: RequestOptions = {}, timeout = 1500) {
+    const headers = Array.isArray(options.headers)
+        ? ['host', `127.0.0.1:${port}`, 'content-length', String(length), ...options.headers]
+        : { 'content-type': MEDIA_TYPE, 'content-length': length, ...options.headers };
+    const outgoing = request({
+        host: '127.0.0.1', port, path: '/poem', method: 'POST', agent: false,
+        signal: AbortSignal.timeout(timeout), ...options, headers,
+    });
+    const result = new Promise<RawResult>(resolve => {
+        const failed = (error: NodeJS.ErrnoException) => resolve({ error: error.code ?? error.message });
+        outgoing.once('error', failed);
+        outgoing.once('response', incoming => {
+            const chunks: Buffer[] = [];
+            incoming.on('data', chunk => chunks.push(chunk));
+            incoming.once('error', failed);
+            incoming.once('end', () => {
+                if (incoming.statusCode === undefined) resolve({ error: 'missing HTTP response status' });
+                else resolve({ status: incoming.statusCode, bytes: Buffer.concat(chunks) });
+            });
+        });
+    });
+    return { outgoing, result };
 }
 
 async function replyServer(
