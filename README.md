@@ -1,6 +1,6 @@
 # POEM
 
-The first POEM implementation is an experimental TypeScript single-response read over HTTP/1.1. The tests run on IPv4 loopback and use the pinned npm release of the AEON AES codec. The wire fixtures live at the repository root for reuse by the Rust implementation.
+The experimental TypeScript implementation supports a single-response read and one-way queue handoff over HTTP/1.1. The tests run on IPv4 loopback and use the pinned npm release of the AEON AES codec. The wire fixtures live at the repository root for reuse by the Rust implementation.
 
 ## Run the TypeScript proof
 
@@ -34,23 +34,36 @@ try {
 | --- | --- | --- |
 | `$.["aeon:poem"]` | `ObjectNode` | Absent |
 | `$.["aeon:poem"].protocol` | `StringLiteral` | `poem.v1` |
-| `$.["aeon:poem"].policy` | `StringLiteral` | `poem.single.v1` |
-| `$.["aeon:poem"].role` | `StringLiteral` | `initiation`, `application-response`, or `protocol-error` |
-| `$.["aeon:poem"].interaction` | `StringLiteral` | Lowercase UUIDv4 |
+| `$.["aeon:poem"].policy` | `StringLiteral` | `poem.single.v1` or `poem.oneway.v1` |
+| `$.["aeon:poem"].role` | `StringLiteral` | `initiation`, `application-response`, or `protocol-error`. One-way messages use `initiation`. |
+| `$.["aeon:poem"].interaction` | `StringLiteral` | Lowercase UUIDv4. Required for single-response and optional for one-way. |
 | `$.["aeon:poem"].error` | `StringLiteral` | Required only for `protocol-error`. Up to 64 ASCII characters, starting with a lowercase letter, with lowercase alphanumeric segments separated by one dot or hyphen. The error identifier remains opaque to the client. |
 
-- For the sample service, send one `StringLiteral` at `$.key`. A valid key starts with a lowercase ASCII letter and has up to 64 lowercase ASCII letters, digits, or hyphens. The service uses the string value for lookup and ignores other validated AES record fields. The application response contains a `StringLiteral` at `$.value` or at `$.error` with `not-found` or `invalid-read`. The read contract reports a lookup outcome and has no mutation or durability guarantee.
+### Single-response read
+
+- For the sample read service, send one `StringLiteral` at `$.key`. A valid key starts with a lowercase ASCII letter and has up to 64 lowercase ASCII letters, digits, or hyphens. The service uses the string value for lookup and ignores other validated AES record fields. The application response contains a `StringLiteral` at `$.value` or at `$.error` with `not-found` or `invalid-read`. The read contract reports a lookup outcome and has no mutation or durability guarantee.
 - Only an admitted `initiation` can enter the server read handler. The server returns an `application-response` under HTTP `200` with the request ID. The client accepts a validated application terminal even with an empty body plane, or a protocol error with an empty body plane and a valid error ID.
 - The server defaults to HTTP-only rejection. A trusted loopback server can opt in with `listenReadServer(lookup, { discloseProtocolErrors: true })`. The opt-in permits one HTTP `200` POEM `protocol-error` with ID `poem.message.invalid-metadata` when a complete canonical AES document has the five required header records in order, including a supported single-response initiation and valid interaction ID, followed by extra header records. This initiation is rejected before application dispatch. The reply carries the interaction ID and fixed error ID with an empty application body. Additional metadata, error details, and application content are omitted from the reply.
 - Unusable framing, invalid Telex, invalid or ambiguous required metadata, unsupported policies or versions, and incoming terminal messages keep their HTTP-only rejection or close behavior even with disclosure enabled. A correlated rejection detected at or after the admission deadline receives HTTP `408` if the connection is usable. Backend failures and application errors keep their own outcomes.
 - The peer is the configured loopback port. Node binds each response to its initiating HTTP request. Within that exchange the client also checks the POEM version, policy, terminal role and exact interaction ID. Each call creates a fresh ID. A deadline expires at or after the monotonic deadline instant. An invalid terminal, transport failure or deadline leaves the outcome unknown. The client sends a single request, follows zero redirects and sends no reply to a rejected terminal.
 - The server returns an empty HTTP rejection for bad routing or method (`404`/`405`), unsupported version of HTTP (`505`), unsupported HTTP representation (`415`), and invalid POEM/Telex input (`400`) when the connection remains usable. A post-decode admission deadline yields `408` if the connection is still open. The server may close for an over-limit, timed-out or incomplete upload. Unexpected backend failures return a bodyless `500` when possible. All non-200 statuses are HTTP outcomes only.
-- The experiment listens on IPv4 loopback with up to 16 connections. The three-second admission deadline starts when Node delivers the parsed HTTP request to the handler. Node checks its header and request timers periodically and applies a separate three-second socket inactivity limit. The client default is three seconds. Each document is limited to 16 KiB on the wire, 8 KiB decoded payload, 4 KiB per line, 64 records and path depth 16, with other structural limits from the AES codec. Local values longer than 4,090 UTF-16 code units fail before encoding. The AES codec enforces the exact encoded line length, including multibyte characters and escaping. This profile assumes a trusted local peer and uses no authenticated integrity or confidentiality.
+
+### One-way queue handoff
+
+- `listenOneWayServer(consume, { capacity, startPaused })` installs a one-way listener at `POST /poem`. Each listener accepts its configured policy. `sendOneWay(port, message)` sends one `StringLiteral` at `$.message` and omits the optional interaction ID. If supplied by a peer, the ID is a claim with no deduplication or admission authority.
+- The receiver validates the complete initiation and inserts the string into its bounded in-memory FIFO before sending a bodyless HTTP `204`. A full queue, including the active job, yields empty HTTP `503`. Invalid messages and wrong policies yield empty HTTP `400`. Other HTTP checks and resource limits are shared with the read binding. One-way never produces a POEM terminal, even when admission fails.
+- A valid HTTP/1.1 `204` on the originating request with no content type, content coding, content length, or transfer encoding gives `{ kind: 'handed-off' }`. It confirms queue admission. The sender reports an unknown outcome for another reply, a timeout, or a transport error observed before settlement. It sends no retry. An unobserved acknowledgement can leave admitted work queued.
+- Capacity defaults to 16 and can be set from 1 to 64. The worker handles one job at a time in FIFO order. `pause()` keeps waiting jobs from starting, and `resume()` restarts delivery. A worker failure drops that job so delivery can continue. Once shutdown stops the HTTP server listening, the queue admits no new jobs and starts no waiting jobs, even while existing HTTP connections drain. Shutdown discards waiting jobs and lets active work settle independently. Queue admission guarantees neither execution nor durability.
+
+### Shared transport limits
+
+Both listeners bind IPv4 loopback with up to 16 connections. The three-second admission deadline starts when Node delivers the parsed HTTP request to the handler. Node checks its header and request timers periodically and applies a separate three-second socket inactivity limit. The client default is three seconds. Each document is limited to 16 KiB on the wire, 8 KiB decoded payload, 4 KiB per line, 64 records and path depth 16, with other structural limits from the AES codec. Local values longer than 4,090 UTF-16 code units fail before encoding. The AES codec enforces the exact encoded line length, including multibyte characters and escaping. This profile assumes a trusted local peer and uses no authenticated integrity or confidentiality.
 
 ## Fixtures
 
 - [Read request](vectors/http/read-request.telex) and [expected terminal](vectors/http/read-response.telex) read `welcome` and return `café` with the same interaction ID. The test compares the actual HTTP response bytes with the terminal fixture and verifies one dispatch.
 - [Missing projection](vectors/http/read-missing-projection.telex) removes the projection line. The expected result is HTTP `400`, an empty response and zero application dispatches.
 - [Extra initiation metadata](vectors/http/read-extra-metadata.telex) yields HTTP `400` by default. With disclosure enabled, the same request yields the [correlated protocol-error terminal](vectors/http/read-invalid-metadata-error.telex) under HTTP `200`. Both cases leave the application undispatched.
+- [One-way initiation](vectors/http/one-way-request.telex) queues `café` on the one-way listener and receives a bodyless HTTP `204`. The paused-worker test verifies the acknowledgement before execution.
 
 The tests also exercise unsupported metadata, misrouted terminals, an alternate-peer redirect and attempted delivery after timeout. The header mapping is an experimental assignment for this proof.

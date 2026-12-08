@@ -7,9 +7,12 @@ import {
     InvalidInitiationMetadata,
     InvalidMessage,
     MAX_BODY_BYTES,
+    ONE_WAY_POLICY,
+    SINGLE_POLICY,
     type BodyRecord,
     type Rejection,
 } from './poem.js';
+import { OneWayQueue } from './one-way-queue.js';
 
 const HOST = '127.0.0.1';
 const PATH = '/poem';
@@ -22,25 +25,90 @@ interface ReadServerOptions {
     readonly discloseProtocolErrors?: boolean;
 }
 
-export type ReadOutcome =
+interface OneWayServerOptions {
+    readonly capacity?: number;
+    readonly startPaused?: boolean;
+}
+
+type ReadListener = {
+    readonly policy: typeof SINGLE_POLICY;
+    readonly lookup: (key: string) => string | undefined;
+    readonly discloseProtocolErrors: boolean;
+};
+type OneWayListener = {
+    readonly policy: typeof ONE_WAY_POLICY;
+    readonly queue: OneWayQueue;
+};
+type Listener = ReadListener | OneWayListener;
+
+type ReadTerminal =
     | { readonly kind: 'application'; readonly body: readonly BodyRecord[] }
-    | { readonly kind: 'protocol-error'; readonly errorId: string }
+    | { readonly kind: 'protocol-error'; readonly errorId: string };
+type UnknownOutcome =
     | { readonly kind: 'unknown'; readonly reason: Rejection | 'transport' | 'timeout' }
     | { readonly kind: 'unknown'; readonly reason: 'http-status'; readonly status: number };
+type Handoff = { readonly kind: 'handed-off' };
+export type ReadOutcome = ReadTerminal | UnknownOutcome;
+export type OneWayOutcome = Handoff | UnknownOutcome;
 
 export async function readKey(port: number, key: string, timeoutMs = DEADLINE_MS): Promise<ReadOutcome> {
+    const interactionId = randomUUID();
+    return await exchange<ReadTerminal>(port, timeoutMs, 200, {
+        role: 'initiation',
+        interactionId,
+        body: [{ path: '$.key', kind: 'StringLiteral', value: key }],
+    }, async response => {
+        if (!hasRepresentation(response)) {
+            response.destroy();
+            throw new InvalidMessage('representation');
+        }
+        const terminal = decodeMessage(await readBody(response), SINGLE_POLICY);
+        if (terminal.role === 'initiation') {
+            throw new InvalidMessage('role');
+        }
+        if (terminal.interactionId !== interactionId) {
+            throw new InvalidMessage('correlation');
+        }
+        return terminal.role === 'protocol-error'
+            ? { kind: 'protocol-error', errorId: terminal.errorId }
+            : { kind: 'application', body: terminal.body };
+    });
+}
+
+export async function sendOneWay(port: number, message: string, timeoutMs = DEADLINE_MS): Promise<OneWayOutcome> {
+    return await exchange<Handoff>(port, timeoutMs, 204, {
+        policy: ONE_WAY_POLICY,
+        role: 'initiation',
+        body: [{ path: '$.message', kind: 'StringLiteral', value: message }],
+    }, async response => {
+        const headers = response.headersDistinct;
+        if (headers['content-length'] !== undefined || headers['transfer-encoding'] !== undefined
+            || headers['content-type'] !== undefined || headers['content-encoding'] !== undefined) {
+            response.destroy();
+            throw new InvalidMessage('representation');
+        }
+        if ((await readBody(response)).length !== 0) {
+            throw new InvalidMessage('representation');
+        }
+        return { kind: 'handed-off' };
+    });
+}
+
+async function exchange<T>(
+    port: number,
+    timeoutMs: number,
+    expectedStatus: number,
+    message: Parameters<typeof encodeMessage>[0],
+    complete: (response: IncomingMessage) => Promise<T>,
+): Promise<T | UnknownOutcome> {
     if (!Number.isInteger(port) || port < 1 || port > 65_535
         || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) {
         throw new RangeError('Expected a valid loopback port and a deadline from 1 to 60000 ms');
     }
-    const interactionId = randomUUID();
-    const body = encodeMessage({
-        role: 'initiation',
-        interactionId,
-        body: [{ path: '$.key', kind: 'StringLiteral', value: key }],
-    });
+    const body = encodeMessage(message);
     const deadline = performance.now() + timeoutMs;
     const signal = AbortSignal.timeout(timeoutMs);
+    let requestFailure: Error | undefined;
 
     try {
         const response = await new Promise<IncomingMessage>((resolve, reject) => {
@@ -54,7 +122,10 @@ export async function readKey(port: number, key: string, timeoutMs = DEADLINE_MS
                 signal,
                 headers: { 'content-type': MEDIA_TYPE, 'content-length': Buffer.byteLength(body) },
             }, resolve);
-            outgoing.once('error', reject);
+            outgoing.once('error', error => {
+                requestFailure = error;
+                reject(error);
+            });
             outgoing.once('upgrade', (response, socket) => {
                 socket.destroy();
                 resolve(response);
@@ -66,27 +137,22 @@ export async function readKey(port: number, key: string, timeoutMs = DEADLINE_MS
             response.destroy();
             return { kind: 'unknown', reason: 'timeout' };
         }
-        if (response.statusCode !== 200 || response.httpVersion !== '1.1' || !hasRepresentation(response)) {
+        if (response.statusCode !== expectedStatus || response.httpVersion !== '1.1') {
             response.destroy();
-            if (response.statusCode !== undefined && response.statusCode !== 200) {
+            if (response.statusCode !== undefined && response.statusCode !== expectedStatus) {
                 return { kind: 'unknown', reason: 'http-status', status: response.statusCode };
             }
             return { kind: 'unknown', reason: 'representation' };
         }
-        const terminal = decodeMessage(await readBody(response));
-        if (terminal.role === 'initiation') {
-            throw new InvalidMessage('role');
-        }
-        if (terminal.interactionId !== interactionId) {
-            throw new InvalidMessage('correlation');
+        const result = await complete(response);
+        if (requestFailure !== undefined) {
+            // Headers can arrive before the parser reports an error on the same exchange.
+            throw requestFailure;
         }
         if (performance.now() >= deadline) {
             return { kind: 'unknown', reason: 'timeout' };
         }
-        if (terminal.role === 'protocol-error') {
-            return { kind: 'protocol-error', errorId: terminal.errorId };
-        }
-        return { kind: 'application', body: terminal.body };
+        return result;
     } catch (error) {
         if (signal.aborted || performance.now() >= deadline) {
             return { kind: 'unknown', reason: 'timeout' };
@@ -102,27 +168,58 @@ export async function listenReadServer(
     lookup: (key: string) => string | undefined,
     options: ReadServerOptions = {},
 ): Promise<Server> {
-    const discloseProtocolErrors = options.discloseProtocolErrors === true;
+    return await listen(createHttpServer({
+        policy: SINGLE_POLICY,
+        lookup,
+        discloseProtocolErrors: options.discloseProtocolErrors === true,
+    }));
+}
+
+export interface OneWayServer {
+    readonly server: Server;
+    pause(): void;
+    resume(): void;
+}
+
+export async function listenOneWayServer(
+    consume: (message: string) => void | Promise<void>,
+    options: OneWayServerOptions = {},
+): Promise<OneWayServer> {
+    const capacity = options.capacity ?? 16;
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) {
+        throw new RangeError('Expected a one-way queue capacity from 1 to 64');
+    }
+    const queue = new OneWayQueue(consume, capacity, options.startPaused === true, () => server.listening);
+    const server = createHttpServer({ policy: ONE_WAY_POLICY, queue });
+    server.once('close', () => queue.close());
+    await listen(server);
+    return { server, pause: () => queue.pause(), resume: () => queue.resume() };
+}
+
+function createHttpServer(listener: Listener): Server {
     const server = createServer({
         headersTimeout: DEADLINE_MS,
         requestTimeout: DEADLINE_MS,
         connectionsCheckingInterval: 1_000,
         maxHeaderSize: 4_096,
     }, (incoming, response) => {
-        void handleRead(incoming, response, lookup, discloseProtocolErrors);
+        void handleRequest(incoming, response, listener);
     });
     server.maxConnections = 16;
     server.setTimeout(DEADLINE_MS, socket => socket.destroy());
+    return server;
+}
+
+async function listen(server: Server): Promise<Server> {
     server.listen(0, HOST);
     await once(server, 'listening');
     return server;
 }
 
-async function handleRead(
+async function handleRequest(
     incoming: IncomingMessage,
     response: ServerResponse,
-    lookup: (key: string) => string | undefined,
-    discloseProtocolErrors: boolean,
+    listener: Listener,
 ): Promise<void> {
     if (incoming.httpVersion !== '1.1') {
         rejectHttp(response, 505);
@@ -146,12 +243,13 @@ async function handleRead(
     const timer = setTimeout(() => incoming.destroy(), DEADLINE_MS);
     let initiation: ReturnType<typeof decodeMessage>;
     try {
-        initiation = decodeMessage(await readBody(incoming));
+        initiation = decodeMessage(await readBody(incoming), listener.policy);
         if (initiation.role !== 'initiation') {
             throw new InvalidMessage('role');
         }
     } catch (error) {
-        if (discloseProtocolErrors && error instanceof InvalidInitiationMetadata) {
+        if (listener.policy === SINGLE_POLICY && listener.discloseProtocolErrors
+            && error instanceof InvalidInitiationMetadata) {
             if (performance.now() >= deadline) {
                 rejectHttp(response, 408);
             } else {
@@ -173,15 +271,40 @@ async function handleRead(
         return;
     }
     try {
-        const result = serveRead(initiation.body, lookup);
-        sendTerminal(response, {
-            role: 'application-response',
-            interactionId: initiation.interactionId,
-            body: [result],
-        });
+        if (initiation.policy === ONE_WAY_POLICY && listener.policy === ONE_WAY_POLICY) {
+            acceptOneWay(initiation.body, listener.queue, response);
+        } else if (initiation.policy === SINGLE_POLICY && listener.policy === SINGLE_POLICY) {
+            const result = serveRead(initiation.body, listener.lookup);
+            sendTerminal(response, {
+                role: 'application-response',
+                interactionId: initiation.interactionId,
+                body: [result],
+            });
+        }
     } catch {
-        rejectHttp(response, 500);
+        if (response.headersSent) {
+            response.destroy();
+        } else {
+            rejectHttp(response, 500);
+        }
     }
+}
+
+function acceptOneWay(body: readonly BodyRecord[], queue: OneWayQueue, response: ServerResponse): void {
+    const [message] = body;
+    if (message?.path !== '$.message' || message.kind !== 'StringLiteral' || typeof message.value !== 'string'
+        || body.length !== 1) {
+        rejectHttp(response, 400);
+        return;
+    }
+    if (response.destroyed) {
+        return;
+    }
+    if (!queue.admit(message.value)) {
+        rejectHttp(response, 503);
+        return;
+    }
+    response.writeHead(204, { 'cache-control': 'no-store', connection: 'close' }).end();
 }
 
 function serveRead(body: readonly BodyRecord[], lookup: (key: string) => string | undefined): BodyRecord {

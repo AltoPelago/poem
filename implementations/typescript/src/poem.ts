@@ -10,7 +10,8 @@ import {
 
 const HEADER = '$.["aeon:poem"]';
 const PROTOCOL = 'poem.v1';
-const POLICY = 'poem.single.v1';
+export const SINGLE_POLICY = 'poem.single.v1';
+export const ONE_WAY_POLICY = 'poem.oneway.v1';
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const ERROR_ID = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/u;
 
@@ -34,7 +35,16 @@ type Content = {
     readonly body: readonly BodyRecord[];
 };
 type Failure = { readonly role: 'protocol-error'; readonly errorId: string };
-type PoemMessage = (Content | Failure) & { readonly interactionId: string };
+type SingleMessage = (Content | Failure) & { readonly interactionId: string };
+type OneWayInitiation = {
+    readonly policy: typeof ONE_WAY_POLICY;
+    readonly role: 'initiation';
+    readonly interactionId?: string;
+    readonly body: readonly BodyRecord[];
+};
+type EncodableMessage = (SingleMessage & { readonly policy?: typeof SINGLE_POLICY }) | OneWayInitiation;
+type DecodedMessage = (SingleMessage & { readonly policy: typeof SINGLE_POLICY }) | OneWayInitiation;
+type Policy = DecodedMessage['policy'];
 
 export type Rejection = 'representation' | 'metadata' | 'protocol' | 'policy' | 'role' | 'correlation';
 
@@ -50,14 +60,16 @@ export class InvalidInitiationMetadata extends InvalidMessage {
     }
 }
 
-export function encodeMessage(message: PoemMessage): string {
+export function encodeMessage(message: EncodableMessage): string {
     const records: TelexRecord[] = [
         { header: HEADER, kind: 'ObjectNode' },
         { header: HEADER + '.protocol', kind: 'StringLiteral', value: PROTOCOL },
-        { header: HEADER + '.policy', kind: 'StringLiteral', value: POLICY },
+        { header: HEADER + '.policy', kind: 'StringLiteral', value: message.policy ?? SINGLE_POLICY },
         { header: HEADER + '.role', kind: 'StringLiteral', value: message.role },
-        { header: HEADER + '.interaction', kind: 'StringLiteral', value: message.interactionId },
     ];
+    if (message.interactionId !== undefined) {
+        records.push({ header: HEADER + '.interaction', kind: 'StringLiteral', value: message.interactionId });
+    }
     if (message.role === 'protocol-error') {
         records.push({ header: HEADER + '.error', kind: 'StringLiteral', value: message.errorId });
     } else {
@@ -75,7 +87,7 @@ export function encodeMessage(message: PoemMessage): string {
     return text;
 }
 
-export function decodeMessage(bytes: Uint8Array): PoemMessage {
+export function decodeMessage(bytes: Uint8Array, expectedPolicy?: Policy): DecodedMessage {
     let parsed: ParsedTelex;
     try {
         const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -99,25 +111,35 @@ export function decodeMessage(bytes: Uint8Array): PoemMessage {
     if (headerValue(protocol, 'protocol') !== PROTOCOL) {
         throw new InvalidMessage('protocol');
     }
-    if (headerValue(policy, 'policy') !== POLICY) {
+    const selectedPolicy = headerValue(policy, 'policy');
+    if ((selectedPolicy !== SINGLE_POLICY && selectedPolicy !== ONE_WAY_POLICY)
+        || (expectedPolicy !== undefined && selectedPolicy !== expectedPolicy)) {
         throw new InvalidMessage('policy');
     }
     const role = headerValue(roleField, 'role');
     if (role !== 'initiation' && role !== 'application-response' && role !== 'protocol-error') {
         throw new InvalidMessage('role');
     }
-    const interactionId = headerValue(interaction, 'interaction');
-    if (!UUID_V4.test(interactionId)) {
-        throw new InvalidMessage('correlation');
+    const body = parsed.records.filter((record): record is BodyRecord => record.path !== undefined);
+    if (selectedPolicy === ONE_WAY_POLICY) {
+        if (role !== 'initiation') {
+            throw new InvalidMessage('role');
+        }
+        if (headers.length > 5) {
+            throw new InvalidMessage('metadata');
+        }
+        return interaction === undefined
+            ? { policy: selectedPolicy, role, body }
+            : { policy: selectedPolicy, role, interactionId: decodeInteraction(interaction), body };
     }
 
-    const body = parsed.records.filter((record): record is BodyRecord => record.path !== undefined);
+    const interactionId = decodeInteraction(interaction);
     if (role === 'protocol-error') {
         const errorId = headerValue(error, 'error');
         if (headers.length !== 6 || body.length !== 0 || errorId.length > 64 || !ERROR_ID.test(errorId)) {
             throw new InvalidMessage('metadata');
         }
-        return { role, interactionId, errorId };
+        return { policy: selectedPolicy, role, interactionId, errorId };
     }
     if (headers.length !== 5) {
         // Only a validated initiation prefix can scope a reply to extra metadata.
@@ -126,7 +148,15 @@ export function decodeMessage(bytes: Uint8Array): PoemMessage {
         }
         throw new InvalidMessage('metadata');
     }
-    return { role, interactionId, body };
+    return { policy: selectedPolicy, role, interactionId, body };
+}
+
+function decodeInteraction(record: TelexRecord | undefined): string {
+    const id = headerValue(record, 'interaction');
+    if (!UUID_V4.test(id)) {
+        throw new InvalidMessage('correlation');
+    }
+    return id;
 }
 
 function headerValue(record: TelexRecord | undefined, field: string): string {
