@@ -103,6 +103,8 @@ This profile assumes a trusted local peer and uses no authenticated integrity or
 
 ## Fixtures
 
+The [shared HTTP vector manifest](vectors/http/manifest.json) records exact bytes, decoded values, HTTP responses, and application effects. The [Rust handoff notes](vectors/http/README.md) explain the fields and transport scenarios. The [TypeScript gate record](docs/typescript-http-gate.md) pins the verified implementation and runtime.
+
 - [Read request](vectors/http/read-request.telex) and [expected terminal](vectors/http/read-response.telex) read `welcome` and return `café` with the same interaction ID. The test compares the actual HTTP response bytes with the terminal fixture and verifies one dispatch.
 - [Missing projection](vectors/http/read-missing-projection.telex) removes the projection line. The expected result is HTTP `400`, an empty response and zero application dispatches.
 - [Extra initiation metadata](vectors/http/read-extra-metadata.telex) yields HTTP `400` by default. With disclosure enabled, the same request yields the [correlated protocol-error terminal](vectors/http/read-invalid-metadata-error.telex) under HTTP `200`. Both cases leave the application undispatched.

@@ -5,7 +5,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test dist/http.test.js dist/one-way.test.js dist/mutation.test.js"
+    "test": "npm run build && node --test dist/http.test.js dist/one-way.test.js dist/mutation.test.js dist/vectors.test.js"
   },
   "dependencies": {
     "@altopelago/aeon-aes": "0.18.2"

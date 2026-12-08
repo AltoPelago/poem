@@ -1,0 +1,7 @@
+telex.aes=1
+profile=aes.complete.v1
+projection=aeon.document.v1
+
+path=$.key
+kind=StringLiteral
+value=welcome
