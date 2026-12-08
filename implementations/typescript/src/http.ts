@@ -49,6 +49,11 @@ export async function readKey(port: number, key: string, timeoutMs = DEADLINE_MS
                 headers: { 'content-type': MEDIA_TYPE, 'content-length': Buffer.byteLength(body) },
             }, resolve);
             outgoing.once('error', reject);
+            outgoing.once('upgrade', (response, socket) => {
+                socket.destroy();
+                resolve(response);
+            });
+            outgoing.once('close', () => reject(new Error('HTTP request closed before a response')));
             outgoing.end(body);
         });
         if (performance.now() >= deadline) {

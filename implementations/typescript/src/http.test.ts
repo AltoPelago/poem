@@ -199,6 +199,22 @@ test('HTTP status and redirects cannot supply a POEM terminal', async t => {
     assert.equal(alternateRequests, 0);
 });
 
+test('an HTTP upgrade settles the read without accepting the switched protocol', async t => {
+    const port = await replyServer(t, (_interactionId, response) => {
+        response.writeHead(101, { connection: 'Upgrade', upgrade: 'other-protocol' }).end();
+    });
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    try {
+        const outcome = await Promise.race([
+            readKey(port, 'welcome', 250),
+            new Promise(resolve => { watchdog = setTimeout(() => resolve('pending'), 500); }),
+        ]);
+        assert.deepEqual(outcome, { kind: 'unknown', reason: 'http-status', status: 101 });
+    } finally {
+        clearTimeout(watchdog);
+    }
+});
+
 test('a late terminal cannot replace a timeout or trigger another request', async t => {
     let requests = 0;
     let reply: (() => void) | undefined;
