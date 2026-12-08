@@ -1,0 +1,341 @@
+{
+  "version": 1,
+  "binding": {
+    "httpVersion": "1.1",
+    "method": "POST",
+    "path": "/poem",
+    "mediaType": "application/vnd.aeon.poem-experiment+telex",
+    "telexVersion": "1",
+    "profile": "aes.complete.v1",
+    "projection": "aeon.document.v1"
+  },
+  "files": {
+    "increment-committed-response.telex": {
+      "bytes": 508,
+      "sha256": "ea90efa4b15172385b6227e5465ca8c959aad8b472cc2034f890dfdf15316887",
+      "decoder": {
+        "message": {
+          "policy": "poem.single.v1",
+          "role": "application-response",
+          "interactionId": "574f9552-ccce-4611-a742-5adaed4acb9f",
+          "body": [
+            {
+              "path": "$.status",
+              "kind": "StringLiteral",
+              "value": "committed"
+            },
+            {
+              "path": "$.revision",
+              "kind": "NumberLiteral",
+              "value": "1"
+            }
+          ]
+        }
+      }
+    },
+    "increment-request.telex": {
+      "bytes": 457,
+      "sha256": "2b84e3ec4176a36ce2dbdb12c91afc101319191b66339c0c67588e6dd6301001",
+      "decoder": {
+        "message": {
+          "policy": "poem.single.v1",
+          "role": "initiation",
+          "interactionId": "574f9552-ccce-4611-a742-5adaed4acb9f",
+          "body": [
+            {
+              "path": "$.operation",
+              "kind": "StringLiteral",
+              "value": "increment"
+            }
+          ]
+        }
+      }
+    },
+    "one-way-invalid-utf8.bin": {
+      "bytes": 353,
+      "sha256": "2d6ee126358c67d826a536dbc84bce6713706e500ed08138c3fcf66b82ce8379",
+      "decoder": {
+        "rejection": {
+          "reason": "representation"
+        }
+      }
+    },
+    "one-way-request.telex": {
+      "bytes": 353,
+      "sha256": "5a9065039b385a4e5fa9ecab331f8613558b07f08a00a5718bc51b9d7f12f507",
+      "decoder": {
+        "message": {
+          "policy": "poem.oneway.v1",
+          "role": "initiation",
+          "body": [
+            {
+              "path": "$.message",
+              "kind": "StringLiteral",
+              "value": "café"
+            }
+          ]
+        }
+      }
+    },
+    "read-extra-metadata.telex": {
+      "bytes": 532,
+      "sha256": "6145bade5edea91b3e62825d8563c48348731ae00f6ae3f9301490d5c535cdfa",
+      "decoder": {
+        "rejection": {
+          "reason": "metadata",
+          "interactionId": "574f9552-ccce-4611-a742-5adaed4acb9f"
+        }
+      }
+    },
+    "read-invalid-metadata-error.telex": {
+      "bytes": 493,
+      "sha256": "02b9e45be91ca72c59e459449b8be8e185eba8c67d4dea4c063082a380a5d68e",
+      "decoder": {
+        "message": {
+          "policy": "poem.single.v1",
+          "role": "protocol-error",
+          "interactionId": "574f9552-ccce-4611-a742-5adaed4acb9f",
+          "errorId": "poem.message.invalid-metadata"
+        }
+      }
+    },
+    "read-missing-metadata.telex": {
+      "bytes": 109,
+      "sha256": "738ac9d90b22b43a66e8882dcd5ae87875ede5f956e1a8046903827593185c00",
+      "decoder": {
+        "rejection": {
+          "reason": "metadata"
+        }
+      }
+    },
+    "read-missing-projection.telex": {
+      "bytes": 421,
+      "sha256": "374c1cc58e52688e74e7add75a8c9041579b24eab1bab62cd3ac6a7c5f9d75f9",
+      "decoder": {
+        "rejection": {
+          "reason": "representation"
+        }
+      }
+    },
+    "read-partial-profile.telex": {
+      "bytes": 448,
+      "sha256": "f67ba9e06cc80b666301fdb59a511a1fda3d918161cd855eff619c51d8125280",
+      "decoder": {
+        "rejection": {
+          "reason": "representation"
+        }
+      }
+    },
+    "read-request.telex": {
+      "bytes": 449,
+      "sha256": "153104dc2829b8fd9f8db08d6b7cbda68ceeeee87b18acff684cc1180d0d53a2",
+      "decoder": {
+        "message": {
+          "policy": "poem.single.v1",
+          "role": "initiation",
+          "interactionId": "574f9552-ccce-4611-a742-5adaed4acb9f",
+          "body": [
+            {
+              "path": "$.key",
+              "kind": "StringLiteral",
+              "value": "welcome"
+            }
+          ]
+        }
+      }
+    },
+    "read-response.telex": {
+      "bytes": 459,
+      "sha256": "d004a34c86fa06ae7a9638831468438f68de9144b65a960782b5fee124eec944",
+      "decoder": {
+        "message": {
+          "policy": "poem.single.v1",
+          "role": "application-response",
+          "interactionId": "574f9552-ccce-4611-a742-5adaed4acb9f",
+          "body": [
+            {
+              "path": "$.value",
+              "kind": "StringLiteral",
+              "value": "café"
+            }
+          ]
+        }
+      }
+    },
+    "read-trailing-input.telex": {
+      "bytes": 467,
+      "sha256": "90c5696465b4ec338518bd83fd2ad95b2c43a697aa4564e8290efe4eaf34f17b",
+      "decoder": {
+        "rejection": {
+          "reason": "representation"
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "single-read",
+      "listener": "read",
+      "discloseProtocolErrors": false,
+      "request": "read-request.telex",
+      "response": {
+        "status": 200,
+        "contentType": "application/vnd.aeon.poem-experiment+telex",
+        "body": "read-response.telex"
+      },
+      "effects": {
+        "lookups": [
+          "welcome"
+        ],
+        "jobs": [],
+        "revision": null
+      }
+    },
+    {
+      "id": "missing-projection",
+      "listener": "read",
+      "discloseProtocolErrors": true,
+      "request": "read-missing-projection.telex",
+      "response": {
+        "status": 400,
+        "contentType": null,
+        "body": null
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [],
+        "revision": null
+      }
+    },
+    {
+      "id": "missing-poem-metadata",
+      "listener": "read",
+      "discloseProtocolErrors": true,
+      "request": "read-missing-metadata.telex",
+      "response": {
+        "status": 400,
+        "contentType": null,
+        "body": null
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [],
+        "revision": null
+      }
+    },
+    {
+      "id": "partial-profile",
+      "listener": "read",
+      "discloseProtocolErrors": true,
+      "request": "read-partial-profile.telex",
+      "response": {
+        "status": 400,
+        "contentType": null,
+        "body": null
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [],
+        "revision": null
+      }
+    },
+    {
+      "id": "trailing-input",
+      "listener": "read",
+      "discloseProtocolErrors": true,
+      "request": "read-trailing-input.telex",
+      "response": {
+        "status": 400,
+        "contentType": null,
+        "body": null
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [],
+        "revision": null
+      }
+    },
+    {
+      "id": "extra-metadata-default",
+      "listener": "read",
+      "discloseProtocolErrors": false,
+      "request": "read-extra-metadata.telex",
+      "response": {
+        "status": 400,
+        "contentType": null,
+        "body": null
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [],
+        "revision": null
+      }
+    },
+    {
+      "id": "extra-metadata-disclosed",
+      "listener": "read",
+      "discloseProtocolErrors": true,
+      "request": "read-extra-metadata.telex",
+      "response": {
+        "status": 200,
+        "contentType": "application/vnd.aeon.poem-experiment+telex",
+        "body": "read-invalid-metadata-error.telex"
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [],
+        "revision": null
+      }
+    },
+    {
+      "id": "one-way-handoff",
+      "listener": "one-way",
+      "discloseProtocolErrors": false,
+      "request": "one-way-request.telex",
+      "response": {
+        "status": 204,
+        "contentType": null,
+        "body": null
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [
+          "café"
+        ],
+        "revision": null
+      }
+    },
+    {
+      "id": "invalid-utf8-one-way",
+      "listener": "one-way",
+      "discloseProtocolErrors": false,
+      "request": "one-way-invalid-utf8.bin",
+      "response": {
+        "status": 400,
+        "contentType": null,
+        "body": null
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [],
+        "revision": null
+      }
+    },
+    {
+      "id": "committed-increment",
+      "listener": "mutation",
+      "discloseProtocolErrors": false,
+      "request": "increment-request.telex",
+      "response": {
+        "status": 200,
+        "contentType": "application/vnd.aeon.poem-experiment+telex",
+        "body": "increment-committed-response.telex"
+      },
+      "effects": {
+        "lookups": [],
+        "jobs": [],
+        "revision": "1"
+      }
+    }
+  ]
+}
