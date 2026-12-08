@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createServer, request, type Server, type ServerResponse } from 'node:http';
 import { test, type TestContext } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { listenReadServer, MEDIA_TYPE, readKey } from './http.js';
 import { decodeMessage, encodeMessage, InvalidInitiationMetadata, SINGLE_POLICY } from './poem.js';
 
@@ -148,17 +149,24 @@ test('opt-in returns the exact correlated protocol-error terminal without dispat
     assert.equal(dispatches, 1);
 });
 
-test('a terminal error received as a request does not produce a POEM reply', async t => {
-    const port = serverPort(t, await listenReadServer(() => assert.fail('unexpected dispatch'), {
+test('echoing a server-generated protocol error cannot elicit another POEM terminal', { timeout: 5000 }, async t => {
+    let dispatches = 0;
+    const port = serverPort(t, await listenReadServer(() => { dispatches += 1; }, {
         discloseProtocolErrors: true,
     }));
+    const first = await post(port, extraMetadata);
+    assert.equal(first.status, 200);
+    const emittedError = await first.text();
+    assert.equal(emittedError, metadataError);
     const unexpectedHeader = extraMetadata.split('\n\n').find(record => record.includes('.unexpected'));
     assert.ok(unexpectedHeader);
-    for (const body of [metadataError, metadataError + '\n' + unexpectedHeader + '\n']) {
+    for (const body of [emittedError, emittedError + '\n' + unexpectedHeader + '\n']) {
         const response = await post(port, body);
         assert.equal(response.status, 400);
+        assert.equal(response.headers.get('content-type'), null);
         assert.equal(await response.text(), '');
     }
+    assert.equal(dispatches, 0);
 });
 
 test('server rejects a transport-only media type before dispatch', async t => {
@@ -267,20 +275,155 @@ test('an HTTP upgrade settles the read without accepting the switched protocol',
     }
 });
 
-test('a late terminal cannot replace a timeout or trigger another request', async t => {
+test('a deadline abort wins while the peer holds its terminal', { timeout: 5000 }, async t => {
+    const deadline = new AbortController();
+    const progress = new EventEmitter();
+    t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
     let requests = 0;
     let reply: (() => void) | undefined;
     const port = await replyServer(t, (interactionId, response) => {
         requests += 1;
         reply = () => send(response, terminalFixture.replace(fixtureId, interactionId));
+        progress.emit('request-held');
     });
-    const outcome = await readKey(port, 'welcome', 250);
-    assert.deepEqual(outcome, { kind: 'unknown', reason: 'timeout' });
+    const requestHeld = once(progress, 'request-held');
+    const pending = readKey(port, 'welcome');
+    await requestHeld;
     assert.ok(reply);
+    deadline.abort();
+    const outcome = await pending;
+    assert.deepEqual(outcome, { kind: 'unknown', reason: 'timeout' });
     reply();
+    await nextTurn();
     assert.equal(requests, 1);
     assert.deepEqual(outcome, { kind: 'unknown', reason: 'timeout' });
 });
+
+const clockOffsets = [[-1, 'before'], [0, 'at'], [1, 'after']] as const;
+const completedRead = { kind: 'application', body: [valueRecord] };
+const timedOut = { kind: 'unknown', reason: 'timeout' };
+
+for (const [offset, boundary] of clockOffsets) {
+    test(`a terminal completing ${boundary} the client deadline settles once`, { timeout: 5000 }, async t => {
+        const progress = new EventEmitter();
+        const timeoutMs = 10_000;
+        const start = 20_000;
+        let now = start;
+        let sampleHeader = false;
+        let requests = 0;
+        let finish: (() => void) | undefined;
+        t.mock.method(performance, 'now', () => {
+            if (sampleHeader) {
+                sampleHeader = false;
+                progress.emit('headers-checked');
+            }
+            return now;
+        });
+
+        const port = await replyServer(t, (interactionId, response) => {
+            requests++;
+            const bytes = Buffer.from(terminalFixture.replace(fixtureId, interactionId));
+            finish = () => { response.end(bytes.subarray(-1)); };
+            sampleHeader = true;
+            response.writeHead(200, { 'content-type': MEDIA_TYPE, 'content-length': bytes.length });
+            response.write(bytes.subarray(0, -1));
+        });
+        const headersChecked = once(progress, 'headers-checked');
+        const pending = readKey(port, 'welcome', timeoutMs);
+        await headersChecked;
+        assert.ok(finish);
+        now = start + timeoutMs + offset;
+        finish();
+        assert.deepEqual(await pending, offset < 0 ? completedRead : timedOut);
+        assert.equal(requests, 1);
+    });
+
+    test(`a request completing ${boundary} the receiver deadline respects admission`, { timeout: 5000 }, async t => {
+        const seen: string[] = [];
+        const server = await listenReadServer(key => {
+            seen.push(key);
+            return 'café';
+        });
+        const port = serverPort(t, server);
+        const start = 20_000;
+        let now = start;
+        t.mock.method(performance, 'now', () => now);
+
+        // The server's request handler captures its deadline before this listener runs.
+        const receiving = once(server, 'request');
+        const bytes = Buffer.from(readFixture);
+        let finish: (() => void) | undefined;
+        const pending = new Promise<{ status: number | undefined; bytes: Buffer }>((resolve, reject) => {
+            const outgoing = request({
+                host: '127.0.0.1', port, path: '/poem', method: 'POST', agent: false,
+                headers: { 'content-type': MEDIA_TYPE, 'content-length': bytes.length },
+            }, incoming => {
+                const chunks: Buffer[] = [];
+                incoming.on('data', chunk => chunks.push(chunk));
+                incoming.once('error', reject);
+                incoming.once('end', () => resolve({ status: incoming.statusCode, bytes: Buffer.concat(chunks) }));
+            });
+            outgoing.once('error', reject);
+            finish = () => { outgoing.end(bytes.subarray(-1)); };
+            outgoing.write(bytes.subarray(0, -1));
+        });
+        await receiving;
+        assert.ok(finish);
+        now = start + 3000 + offset;
+        finish();
+        const received = await pending;
+        assert.equal(received.status, offset < 0 ? 200 : 408);
+        assert.deepEqual(received.bytes, offset < 0 ? Buffer.from(terminalFixture) : Buffer.alloc(0));
+        assert.deepEqual(seen, offset < 0 ? ['welcome'] : []);
+    });
+}
+
+for (const [description, secondTerminal] of [['duplicate', terminalFixture], ['conflicting', metadataError]] as const) {
+    test(`rejects a ${description} terminal appended within the same HTTP body`, { timeout: 5000 }, async t => {
+        let requests = 0;
+        const port = await replyServer(t, (interactionId, response) => {
+            requests++;
+            send(response, (terminalFixture + '\n' + secondTerminal).replaceAll(fixtureId, interactionId));
+        });
+        assert.deepEqual(await readKey(port, 'welcome'), { kind: 'unknown', reason: 'representation' });
+        assert.equal(requests, 1);
+    });
+}
+
+test('replaying an accepted terminal on another exchange does not settle it or alter the first result', { timeout: 5000 }, async t => {
+    const ids: string[] = [];
+    const port = await replyServer(t, (interactionId, response) => {
+        const originalId = ids[0] ?? interactionId;
+        ids.push(interactionId);
+        send(response, terminalFixture.replace(fixtureId, originalId));
+    });
+    const first = await readKey(port, 'welcome');
+    assert.deepEqual(first, completedRead);
+    assert.deepEqual(await readKey(port, 'welcome'), { kind: 'unknown', reason: 'correlation' });
+    assert.deepEqual(first, completedRead);
+    assert.equal(ids.length, 2);
+    assert.notEqual(ids[0], ids[1]);
+});
+
+for (const [name, alter, expected] of [
+    ['valid correlation', (id: string) => metadataError.replace(fixtureId, id),
+        { kind: 'protocol-error', errorId: 'poem.message.invalid-metadata' }],
+    ['the wrong interaction ID', (_id: string) => metadataError, { kind: 'unknown', reason: 'correlation' }],
+    ['an invalid error identity', (id: string) => metadataError.replace(fixtureId, id)
+        .replace('value=poem.message.invalid-metadata', 'value=not a valid error identifier'),
+        { kind: 'unknown', reason: 'metadata' }],
+] as const) {
+    test(`a protocol-error terminal with ${name} triggers no follow-up request`, { timeout: 5000 }, async t => {
+        let requests = 0;
+        const port = await replyServer(t, (interactionId, response) => {
+            requests++;
+            send(response, alter(interactionId));
+        });
+        assert.deepEqual(await readKey(port, 'welcome'), expected);
+        await nextTurn();
+        assert.equal(requests, 1);
+    });
+}
 
 function post(port: number, body: string, contentType = MEDIA_TYPE): Promise<Response> {
     return fetch(`http://127.0.0.1:${port}/poem`, {

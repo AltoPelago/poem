@@ -50,6 +50,12 @@ try {
 - The peer is the configured loopback port. Node binds each response to its initiating HTTP request. Within that exchange the client also checks the POEM version, policy, terminal role and exact interaction ID. Each call creates a fresh ID. A deadline expires at or after the monotonic deadline instant. An invalid terminal, transport failure or deadline leaves the outcome unknown. The client sends a single request, follows zero redirects and sends no reply to a rejected terminal.
 - The server returns an empty HTTP rejection for bad routing or method (`404`/`405`), unsupported version of HTTP (`505`), unsupported HTTP representation (`415`), and invalid POEM/Telex input (`400`) when the connection remains usable. A post-decode admission deadline yields `408` if the connection is still open. The server may close for an over-limit, timed-out or incomplete upload. Unexpected backend failures return a bodyless `500` when possible. All non-200 statuses are HTTP outcomes only.
 
+### HTTP lifecycle checks
+
+The deadline tests hold the final byte of a request or response while advancing a controlled monotonic clock. Completion just before the deadline can admit work or settle a read. At the deadline and after it, the receiver rejects late admission and the initiator reports an unknown timeout outcome.
+
+An HTTP response body carries one canonical Telex terminal. Appending a duplicate or conflicting terminal invalidates that response. Replaying a previously accepted terminal on a later exchange fails correlation and leaves the original result intact. A protocol error ends its own exchange when valid. A rejected protocol error triggers no follow-up POEM message, and echoing an error to a listener yields an empty HTTP rejection.
+
 ### Single-response counter mutation
 
 - `listenMutationServer(store)` uses the same single-response HTTP binding. `incrementCounter(port)` sends one `StringLiteral` with `$.operation = "increment"`. Each admitted operation increments the file-backed counter from its initial value of zero. The integer counter is also its revision.
