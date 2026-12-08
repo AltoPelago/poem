@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import http, { createServer, request, type RequestOptions, type Server, type ServerResponse } from 'node:http';
+import http, { createServer, request, type IncomingMessage, type RequestOptions, type Server, type ServerResponse } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import type { Socket } from 'node:net';
 import { test, type TestContext } from 'node:test';
@@ -232,6 +232,11 @@ test('a body-only digest does not bind POEM metadata or satisfy admission', { ti
         await assertHttpOnlyRejection(await post(port, altered));
     }
     await assertHttpOnlyRejection(await post(port, body));
+    const headerlessDocument = encodeTelex(parseTelex(body).records, {
+        profile: COMPLETE_AES_PROFILE, projection: AEON_DOCUMENT_PROJECTION,
+    });
+    assert.throws(() => decodeMessage(Buffer.from(headerlessDocument)), { reason: 'metadata' });
+    await assertHttpOnlyRejection(await post(port, headerlessDocument));
     assert.deepEqual(seen, []);
     const good = await post(port, readFixture);
     assert.equal(good.status, 200);
@@ -299,12 +304,32 @@ test('a held upload times out without dispatching a complete Telex prefix', { ti
     const seen: string[] = [];
     const server = await listenReadServer(key => { seen.push(key); return 'café'; });
     const port = serverPort(t, server);
-    const receiving = once(server, 'request');
-    const upload = rawUpload(port, Buffer.byteLength(readFixture) + 1, {}, 5_000);
-    upload.outgoing.write(readFixture);
-    const [incoming] = await receiving;
+    // Isolate POEM's admission timer from the Node parser and socket timers.
+    server.headersTimeout = 0;
+    server.requestTimeout = 0;
+    server.setTimeout(0);
+    const prefix = Buffer.from(readFixture);
+    const delivered = new Promise<{ incoming: IncomingMessage; started: number; bytes: Buffer }>(resolve => {
+        server.prependOnceListener('request', incoming => {
+            const started = performance.now();
+            const chunks: Buffer[] = [];
+            let size = 0;
+            incoming.on('data', (chunk: Buffer) => {
+                chunks.push(chunk);
+                size += chunk.length;
+                if (size >= prefix.length) resolve({ incoming, started, bytes: Buffer.concat(chunks) });
+            });
+        });
+    });
+    const upload = rawUpload(port, prefix.length + 1, {}, 5_000);
+    upload.outgoing.write(prefix);
+    const observed = await Promise.race([delivered, upload.result]);
+    assert.ok('incoming' in observed, 'the exchange closed before the server received the Telex prefix');
+    assert.deepEqual(observed.bytes, prefix);
     assertEmptyRejection(await upload.result, 408);
-    assert.equal(incoming.complete, false);
+    // Allow for Node's timer granularity. An early socket reset is not an admission timeout.
+    assert.ok(performance.now() - observed.started >= 2_990);
+    assert.equal(observed.incoming.complete, false);
     assert.deepEqual(seen, []);
     assert.deepEqual(await readKey(port, 'welcome'), { kind: 'application', body: [valueRecord] });
     assert.deepEqual(seen, ['welcome']);
