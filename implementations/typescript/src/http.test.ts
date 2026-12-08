@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import http, { createServer, request, type Server, type ServerResponse } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { test, type TestContext } from 'node:test';
+import timers from 'node:timers';
+import promiseTimers from 'node:timers/promises';
 import { listenReadServer, MEDIA_TYPE, readKey } from './http.js';
 import { decodeMessage, encodeMessage, InvalidInitiationMetadata, SINGLE_POLICY } from './poem.js';
 
@@ -14,6 +16,8 @@ const extraMetadata = readFileSync(new URL('../../../vectors/http/read-extra-met
 const metadataError = readFileSync(new URL('../../../vectors/http/read-invalid-metadata-error.telex', import.meta.url), 'utf8');
 const fixtureId = '574f9552-ccce-4611-a742-5adaed4acb9f';
 const valueRecord = { path: '$.value', kind: 'StringLiteral', value: 'café' };
+const scheduleTimeout = timers.setTimeout;
+const wait = promiseTimers.setTimeout;
 
 test('exchanges the checked-in Telex vectors over HTTP', async t => {
     const seen: string[] = [];
@@ -422,20 +426,33 @@ for (const [name, alter, expected] of [
 }
 
 function watchOutboundRequests(t: TestContext): () => Promise<void> {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const callbackTimeout = t.mock.method(globalThis, 'setTimeout',
+        (...[callback, _delay, ...args]: Parameters<typeof scheduleTimeout>) => {
+            return scheduleTimeout(callback, 0, ...args);
+        });
+    const moduleTimeout = t.mock.method(timers, 'setTimeout', globalThis.setTimeout);
+    const promiseTimeout = t.mock.method(promiseTimers, 'setTimeout', (...[, value, options]: Parameters<typeof wait>) => {
+        return wait(0, value, options);
+    });
     const outbound = t.mock.method(http, 'request');
     syncBuiltinESMExports();
     t.after(() => {
-        t.mock.timers.reset();
+        callbackTimeout.mock.restore();
+        moduleTimeout.mock.restore();
+        promiseTimeout.mock.restore();
         outbound.mock.restore();
         syncBuiltinESMExports();
     });
+    const scheduledTimeouts = () => callbackTimeout.mock.callCount() + promiseTimeout.mock.callCount();
     return async () => {
-        // Run deferred sends before restoring the request spy and closing this exchange's peer.
-        await new Promise<void>(resolve => setImmediate(resolve));
-        t.mock.timers.runAll();
-        await new Promise<void>(resolve => setImmediate(resolve));
-        assert.equal(outbound.mock.callCount(), 1);
+        // Shorten timeout delays, then drain successive timer turns until no new timeout was registered.
+        let scheduled: number;
+        do {
+            scheduled = scheduledTimeouts();
+            await wait(0);
+            await new Promise<void>(resolve => setImmediate(resolve));
+            assert.equal(outbound.mock.callCount(), 1);
+        } while (scheduledTimeouts() !== scheduled);
     };
 }
 
