@@ -308,10 +308,14 @@ test('a held upload times out without dispatching a complete Telex prefix', { ti
     server.headersTimeout = 0;
     server.requestTimeout = 0;
     server.setTimeout(0);
+    const timersScheduled = t.mock.method(globalThis, 'setTimeout');
+    let timersBeforeAdmission = 0;
+    let admissionDelays: unknown[] = [];
     const prefix = Buffer.from(readFixture);
     const delivered = new Promise<{ incoming: IncomingMessage; started: number; bytes: Buffer }>(resolve => {
         server.prependOnceListener('request', incoming => {
             const started = performance.now();
+            timersBeforeAdmission = timersScheduled.mock.callCount();
             const chunks: Buffer[] = [];
             let size = 0;
             incoming.on('data', (chunk: Buffer) => {
@@ -321,11 +325,15 @@ test('a held upload times out without dispatching a complete Telex prefix', { ti
             });
         });
     });
+    server.once('request', () => {
+        admissionDelays = timersScheduled.mock.calls.slice(timersBeforeAdmission).map(call => call.arguments[1]);
+    });
     const upload = rawUpload(port, prefix.length + 1, {}, 5_000);
     upload.outgoing.write(prefix);
     const observed = await Promise.race([delivered, upload.result]);
     assert.ok('incoming' in observed, 'the exchange closed before the server received the Telex prefix');
     assert.deepEqual(observed.bytes, prefix);
+    assert.deepEqual(admissionDelays, [3_000]);
     assertEmptyRejection(await upload.result, 408);
     // Allow for Node's timer granularity. An early socket reset is not an admission timeout.
     assert.ok(performance.now() - observed.started >= 2_990);
