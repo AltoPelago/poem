@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { test, type TestContext } from 'node:test';
 import { listenReadServer, MEDIA_TYPE, readKey } from './http.js';
-import { decodeMessage, encodeMessage, InvalidInitiationMetadata } from './poem.js';
+import { decodeMessage, encodeMessage, InvalidInitiationMetadata, SINGLE_POLICY } from './poem.js';
 
 const readFixture = readFileSync(new URL('../../../vectors/http/read-request.telex', import.meta.url), 'utf8');
 const terminalFixture = readFileSync(new URL('../../../vectors/http/read-response.telex', import.meta.url), 'utf8');
@@ -136,6 +136,7 @@ test('opt-in returns the exact correlated protocol-error terminal without dispat
         const bytes = Buffer.from(await response.arrayBuffer());
         assert.deepEqual(bytes, Buffer.from(metadataError.replace(fixtureId, id)));
         assert.deepEqual(decodeMessage(bytes), {
+            policy: SINGLE_POLICY,
             role: 'protocol-error',
             interactionId: id,
             errorId: 'poem.message.invalid-metadata',
@@ -301,6 +302,7 @@ async function replyServer(
                 chunks.push(chunk);
             }
             const initiation = decodeMessage(Buffer.concat(chunks));
+            assert.equal(initiation.policy, SINGLE_POLICY);
             assert.equal(initiation.role, 'initiation');
             respond(initiation.interactionId, response);
         } catch (error) {
