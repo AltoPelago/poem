@@ -52,6 +52,13 @@ export function encodeMessage(message: PoemMessage): string {
     } else {
         records.push(...message.body);
     }
+    for (const record of records) {
+        // UTF-8 and Telex escaping cannot make a value shorter than its UTF-16 length.
+        // Bound the input before the codec counts code points or allocates encoded bytes.
+        if (record.value !== undefined && record.value.length > limits.maxLineBytes - 'value='.length) {
+            throw new RangeError('POEM value exceeds the maximum Telex line length');
+        }
+    }
     const text = encodeTelex(records, {
         profile: COMPLETE_AES_PROFILE,
         projection: AEON_DOCUMENT_PROJECTION,

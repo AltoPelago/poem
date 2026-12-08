@@ -128,15 +128,23 @@ async function handleRead(
 
     const deadline = performance.now() + DEADLINE_MS;
     const timer = setTimeout(() => incoming.destroy(), DEADLINE_MS);
+    let initiation: ReturnType<typeof decodeMessage>;
     try {
-        const initiation = decodeMessage(await readBody(incoming));
+        initiation = decodeMessage(await readBody(incoming));
         if (initiation.role !== 'initiation') {
             throw new InvalidMessage('role');
         }
-        if (performance.now() >= deadline) {
-            rejectHttp(response, 408);
-            return;
-        }
+    } catch (error) {
+        rejectHttp(response, error instanceof InvalidMessage ? 400 : 500);
+        return;
+    } finally {
+        clearTimeout(timer);
+    }
+    if (performance.now() >= deadline) {
+        rejectHttp(response, 408);
+        return;
+    }
+    try {
         const result = serveRead(initiation.body, lookup);
         const terminal = encodeMessage({
             role: 'application-response',
@@ -149,19 +157,15 @@ async function handleRead(
             'cache-control': 'no-store',
             connection: 'close',
         }).end(terminal);
-    } catch (error) {
-        if (!response.destroyed) {
-            rejectHttp(response, error instanceof InvalidMessage ? 400 : 500);
-        }
-    } finally {
-        clearTimeout(timer);
+    } catch {
+        rejectHttp(response, 500);
     }
 }
 
 function serveRead(body: readonly BodyRecord[], lookup: (key: string) => string | undefined): BodyRecord {
     const [key] = body;
     if (body.length !== 1 || key?.path !== '$.key' || key.kind !== 'StringLiteral'
-        || typeof key.value !== 'string' || !READ_KEY.test(key.value) || Object.keys(key).length !== 3) {
+        || typeof key.value !== 'string' || !READ_KEY.test(key.value)) {
         return { path: '$.error', kind: 'StringLiteral', value: 'invalid-read' };
     }
     const value = lookup(key.value);
@@ -193,5 +197,7 @@ async function readBody(message: IncomingMessage): Promise<Buffer> {
 }
 
 function rejectHttp(response: ServerResponse, status: number): void {
-    response.writeHead(status, { 'content-length': 0, 'cache-control': 'no-store', connection: 'close' }).end();
+    if (!response.destroyed) {
+        response.writeHead(status, { 'content-length': 0, 'cache-control': 'no-store', connection: 'close' }).end();
+    }
 }

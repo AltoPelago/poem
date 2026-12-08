@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { test, type TestContext } from 'node:test';
 import { listenReadServer, MEDIA_TYPE, readKey } from './http.js';
-import { decodeMessage, encodeMessage } from './poem.js';
+import { decodeMessage, encodeMessage, InvalidMessage } from './poem.js';
 
 const readFixture = readFileSync(new URL('../../../vectors/http/read-request.telex', import.meta.url), 'utf8');
 const terminalFixture = readFileSync(new URL('../../../vectors/http/read-response.telex', import.meta.url), 'utf8');
@@ -41,6 +41,45 @@ test('the client and server agree on application success and failure', async t =
         body: [{ path: '$.error', kind: 'StringLiteral', value: 'invalid-read' }],
     });
     assert.deepEqual(seen, ['welcome', 'missing']);
+});
+
+test('valid AES provenance on a read key does not affect lookup', async t => {
+    const seen: string[] = [];
+    const port = serverPort(t, await listenReadServer(key => {
+        seen.push(key);
+        return 'café';
+    }));
+    const withOrigin = readFixture.replace('value=welcome\n', `value=welcome\norigin=sha256:${'a'.repeat(64)}\n`);
+    const response = await post(port, withOrigin);
+    assert.equal(response.status, 200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(terminalFixture));
+    assert.deepEqual(seen, ['welcome']);
+});
+
+test('errors raised by the lookup remain server failures', async t => {
+    const port = serverPort(t, await listenReadServer(() => {
+        throw new InvalidMessage('metadata');
+    }));
+    const response = await post(port, readFixture);
+    assert.equal(response.status, 500);
+    assert.equal(await response.text(), '');
+});
+
+test('oversized outbound application values are rejected at the representation boundary', async t => {
+    const oversizedValue = 'é'.repeat(8192);
+    const seen: string[] = [];
+    const port = serverPort(t, await listenReadServer(key => {
+        seen.push(key);
+        return oversizedValue;
+    }));
+    await assert.rejects(readKey(port, oversizedValue), {
+        name: 'RangeError',
+        message: 'POEM value exceeds the maximum Telex line length',
+    });
+    const response = await post(port, readFixture);
+    assert.equal(response.status, 500);
+    assert.equal(await response.text(), '');
+    assert.deepEqual(seen, ['welcome']);
 });
 
 const rejectedRequests = [
