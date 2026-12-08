@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { createServer, request, type Server, type ServerResponse } from 'node:http';
+import http, { createServer, request, type Server, type ServerResponse } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { test, type TestContext } from 'node:test';
-import { setImmediate as nextTurn } from 'node:timers/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import { listenReadServer, MEDIA_TYPE, readKey } from './http.js';
 import { decodeMessage, encodeMessage, InvalidInitiationMetadata, SINGLE_POLICY } from './poem.js';
 
@@ -279,10 +280,9 @@ test('a deadline abort wins while the peer holds its terminal', { timeout: 5000 
     const deadline = new AbortController();
     const progress = new EventEmitter();
     t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
-    let requests = 0;
+    const outbound = watchOutboundRequests(t);
     let reply: (() => void) | undefined;
     const port = await replyServer(t, (interactionId, response) => {
-        requests += 1;
         reply = () => send(response, terminalFixture.replace(fixtureId, interactionId));
         progress.emit('request-held');
     });
@@ -294,8 +294,7 @@ test('a deadline abort wins while the peer holds its terminal', { timeout: 5000 
     const outcome = await pending;
     assert.deepEqual(outcome, { kind: 'unknown', reason: 'timeout' });
     reply();
-    await nextTurn();
-    assert.equal(requests, 1);
+    await assertNoFollowUp(outbound);
     assert.deepEqual(outcome, { kind: 'unknown', reason: 'timeout' });
 });
 
@@ -324,9 +323,9 @@ for (const [offset, boundary] of clockOffsets) {
             requests++;
             const bytes = Buffer.from(terminalFixture.replace(fixtureId, interactionId));
             finish = () => { response.end(bytes.subarray(-1)); };
-            sampleHeader = true;
             response.writeHead(200, { 'content-type': MEDIA_TYPE, 'content-length': bytes.length });
             response.write(bytes.subarray(0, -1));
+            sampleHeader = true;
         });
         const headersChecked = once(progress, 'headers-checked');
         const pending = readKey(port, 'welcome', timeoutMs);
@@ -414,15 +413,29 @@ for (const [name, alter, expected] of [
         { kind: 'unknown', reason: 'metadata' }],
 ] as const) {
     test(`a protocol-error terminal with ${name} triggers no follow-up request`, { timeout: 5000 }, async t => {
-        let requests = 0;
+        const outbound = watchOutboundRequests(t);
         const port = await replyServer(t, (interactionId, response) => {
-            requests++;
             send(response, alter(interactionId));
         });
         assert.deepEqual(await readKey(port, 'welcome'), expected);
-        await nextTurn();
-        assert.equal(requests, 1);
+        await assertNoFollowUp(outbound);
     });
+}
+
+function watchOutboundRequests(t: TestContext): () => number {
+    const outbound = t.mock.method(http, 'request');
+    syncBuiltinESMExports();
+    t.after(() => {
+        outbound.mock.restore();
+        syncBuiltinESMExports();
+    });
+    return () => outbound.mock.callCount();
+}
+
+async function assertNoFollowUp(outbound: () => number): Promise<void> {
+    // Observe attempts at the client, including delayed sends that the peer has yet to read.
+    await wait(50);
+    assert.equal(outbound(), 1);
 }
 
 function post(port: number, body: string, contentType = MEDIA_TYPE): Promise<Response> {
