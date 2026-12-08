@@ -1,0 +1,53 @@
+# POEM
+
+The first POEM implementation is an experimental TypeScript single-response read over HTTP/1.1. The tests run on IPv4 loopback and use the pinned npm release of the AEON AES codec. The wire fixtures live at the repository root for reuse by the Rust implementation.
+
+## Run the TypeScript proof
+
+From the repository root, install the locked dependencies, build and run the tests.
+
+```sh
+npm --prefix implementations/typescript ci
+npm --prefix implementations/typescript test
+```
+
+The built client and server are available from `implementations/typescript/dist/http.js`.
+
+```js
+import { listenReadServer, readKey } from './implementations/typescript/dist/http.js';
+
+const entries = new Map([['welcome', 'café']]);
+const server = await listenReadServer(key => entries.get(key));
+try {
+    console.log(await readKey(server.address().port, 'welcome'));
+} finally {
+    server.close();
+}
+```
+
+## Experimental wire contract
+
+- Send one canonical UTF-8 Telex document in one HTTP/1.1 `POST /poem` with `Content-Type: application/vnd.aeon.poem-experiment+telex` and no `Content-Encoding`. Require the explicit `aes.complete.v1` profile and `aeon.document.v1` projection. HTTP framing comes from Node and the adapter waits for the complete bounded body.
+- Use the following header records in order, with no additional header records or attributes. The application owns the Telex body plane.
+
+| Header address | Kind | Value |
+| --- | --- | --- |
+| `$.["aeon:poem"]` | `ObjectNode` | Absent |
+| `$.["aeon:poem"].protocol` | `StringLiteral` | `poem.v1` |
+| `$.["aeon:poem"].policy` | `StringLiteral` | `poem.single.v1` |
+| `$.["aeon:poem"].role` | `StringLiteral` | `initiation`, `application-response`, or `protocol-error` |
+| `$.["aeon:poem"].interaction` | `StringLiteral` | Lowercase UUIDv4 |
+| `$.["aeon:poem"].error` | `StringLiteral` | Required only for `protocol-error`. Up to 64 ASCII characters, starting with a lowercase letter, with lowercase alphanumeric segments separated by one dot or hyphen. The error identifier remains opaque to the client. |
+
+- For the sample service, send one `StringLiteral` at `$.key`. A valid key starts with a lowercase ASCII letter and has up to 64 lowercase ASCII letters, digits, or hyphens. The service uses the string value for lookup and ignores other validated AES record fields. The application response contains a `StringLiteral` at `$.value` or at `$.error` with `not-found` or `invalid-read`. The read contract reports a lookup outcome and has no mutation or durability guarantee.
+- Only an `initiation` can enter the server read handler. The server returns an `application-response` under HTTP `200` with the request ID. The client accepts a validated application terminal even with an empty body plane, or a protocol error with an empty body plane and a valid error ID. The sample server uses HTTP-only rejection for invalid POEM messages.
+- The peer is the configured loopback port. Node binds each response to its initiating HTTP request. Within that exchange the client also checks the POEM version, policy, terminal role and exact interaction ID. Each call creates a fresh ID. A deadline expires at or after the monotonic deadline instant. An invalid terminal, transport failure or deadline leaves the outcome unknown. The client sends a single request, follows zero redirects and sends no reply to a rejected terminal.
+- The server returns an empty HTTP rejection for bad routing or method (`404`/`405`), unsupported version of HTTP (`505`), unsupported HTTP representation (`415`), and invalid POEM/Telex input (`400`) when the connection remains usable. A post-decode admission deadline yields `408` if the connection is still open. The server may close for an over-limit, timed-out or incomplete upload. Unexpected backend failures return a bodyless `500` when possible. All non-200 statuses are HTTP outcomes only.
+- The experiment listens on IPv4 loopback with up to 16 connections. The three-second admission deadline starts when Node delivers the parsed HTTP request to the handler. Node checks its header and request timers periodically and applies a separate three-second socket inactivity limit. The client default is three seconds. Each document is limited to 16 KiB on the wire, 8 KiB decoded payload, 4 KiB per line, 64 records and path depth 16, with other structural limits from the AES codec. Local values longer than 4,090 UTF-16 code units fail before encoding. The AES codec enforces the exact encoded line length, including multibyte characters and escaping. This profile assumes a trusted local peer and uses no authenticated integrity or confidentiality.
+
+## Fixtures
+
+- [Read request](vectors/http/read-request.telex) and [expected terminal](vectors/http/read-response.telex) read `welcome` and return `café` with the same interaction ID. The test compares the actual HTTP response bytes with the terminal fixture and verifies one dispatch.
+- [Missing projection](vectors/http/read-missing-projection.telex) removes the projection line. The expected result is HTTP `400`, an empty response and zero application dispatches.
+
+The tests also exercise unsupported metadata, misrouted terminals, an alternate-peer redirect and attempted delivery after timeout. The header mapping is an experimental assignment for this proof.
