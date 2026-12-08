@@ -4,11 +4,13 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { test, type TestContext } from 'node:test';
 import { listenReadServer, MEDIA_TYPE, readKey } from './http.js';
-import { decodeMessage, encodeMessage, InvalidMessage } from './poem.js';
+import { decodeMessage, encodeMessage, InvalidInitiationMetadata } from './poem.js';
 
 const readFixture = readFileSync(new URL('../../../vectors/http/read-request.telex', import.meta.url), 'utf8');
 const terminalFixture = readFileSync(new URL('../../../vectors/http/read-response.telex', import.meta.url), 'utf8');
 const missingProjection = readFileSync(new URL('../../../vectors/http/read-missing-projection.telex', import.meta.url), 'utf8');
+const extraMetadata = readFileSync(new URL('../../../vectors/http/read-extra-metadata.telex', import.meta.url), 'utf8');
+const metadataError = readFileSync(new URL('../../../vectors/http/read-invalid-metadata-error.telex', import.meta.url), 'utf8');
 const fixtureId = '574f9552-ccce-4611-a742-5adaed4acb9f';
 const valueRecord = { path: '$.value', kind: 'StringLiteral', value: 'café' };
 
@@ -58,8 +60,8 @@ test('valid AES provenance on a read key does not affect lookup', async t => {
 
 test('errors raised by the lookup remain server failures', async t => {
     const port = serverPort(t, await listenReadServer(() => {
-        throw new InvalidMessage('metadata');
-    }));
+        throw new InvalidInitiationMetadata(fixtureId);
+    }, { discloseProtocolErrors: true }));
     const response = await post(port, readFixture);
     assert.equal(response.status, 500);
     assert.equal(await response.text(), '');
@@ -83,14 +85,14 @@ test('oversized outbound application values are rejected at the representation b
 });
 
 const rejectedRequests = [
-    ['unsupported protocol', readFixture.replace('value=poem.v1', 'value=poem.v2')],
-    ['unsupported policy', readFixture.replace('value=poem.single.v1', 'value=poem.oneway.v1')],
+    ['unsupported protocol', extraMetadata.replace('value=poem.v1', 'value=poem.v2')],
+    ['unsupported policy', extraMetadata.replace('value=poem.single.v1', 'value=poem.oneway.v1')],
     ['terminal role in a request', terminalFixture],
-    ['unknown role', readFixture.replace('value=initiation', 'value=unknown')],
-    ['invalid interaction ID', readFixture.replace(fixtureId, 'invalid')],
-    ['missing required field', readFixture.replace(/header=.*\.interaction\nkind=StringLiteral\nvalue=.*\n\n/u, '')],
-    ['duplicate metadata', readFixture.replace('path=$.key', 'header=$.["aeon:poem"].role\nkind=StringLiteral\nvalue=initiation\n\npath=$.key')],
-    ['unknown header', readFixture.replace('path=$.key', 'header=$.["aeon:poem"].future\nkind=StringLiteral\nvalue=1\n\npath=$.key')],
+    ['terminal role with extra metadata', extraMetadata.replace('value=initiation', 'value=application-response')],
+    ['unknown role', extraMetadata.replace('value=initiation', 'value=unknown')],
+    ['invalid interaction ID', extraMetadata.replace(fixtureId, 'invalid')],
+    ['missing required field', extraMetadata.replace(/header=.*\.interaction\nkind=StringLiteral\nvalue=.*\n\n/u, '')],
+    ['ambiguous interaction ID', extraMetadata.replace('path=$.key', 'header=$.["aeon:poem"].interaction\nkind=StringLiteral\nvalue=2b315105-b55d-4d9a-870d-df96d45c588b\n\npath=$.key')],
     ['missing projection', missingProjection],
     ['body-only stream', 'telex.aes=1\n\npath=$.key\nkind=StringLiteral\nvalue=welcome\n'],
     ['noncanonical escape in a read key', readFixture.replace('value=welcome', 'value=\\u{77}elcome')],
@@ -103,7 +105,7 @@ for (const [name, body] of rejectedRequests) {
         const port = serverPort(t, await listenReadServer(() => {
             dispatches += 1;
             return 'unexpected';
-        }));
+        }, { discloseProtocolErrors: true }));
         const response = await post(port, body);
         assert.equal(response.status, 400);
         assert.equal(await response.text(), '');
@@ -111,9 +113,58 @@ for (const [name, body] of rejectedRequests) {
     });
 }
 
+test('default disclosure leaves an otherwise correlatable rejection HTTP-only', async t => {
+    let dispatches = 0;
+    const port = serverPort(t, await listenReadServer(() => { dispatches += 1; }));
+    const response = await post(port, extraMetadata);
+    assert.equal(response.status, 400);
+    assert.equal(await response.text(), '');
+    assert.equal(dispatches, 0);
+});
+
+test('opt-in returns the exact correlated protocol-error terminal without dispatch', async t => {
+    let dispatches = 0;
+    const port = serverPort(t, await listenReadServer(() => {
+        dispatches += 1;
+        return 'café';
+    }, { discloseProtocolErrors: true }));
+    const anotherId = '2b315105-b55d-4d9a-870d-df96d45c588b';
+    const expectError = async (id: string): Promise<void> => {
+        const response = await post(port, extraMetadata.replace(fixtureId, id));
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('content-type'), MEDIA_TYPE);
+        const bytes = Buffer.from(await response.arrayBuffer());
+        assert.deepEqual(bytes, Buffer.from(metadataError.replace(fixtureId, id)));
+        assert.deepEqual(decodeMessage(bytes), {
+            role: 'protocol-error',
+            interactionId: id,
+            errorId: 'poem.message.invalid-metadata',
+        });
+    };
+    await Promise.all([expectError(fixtureId), expectError(anotherId)]);
+    assert.equal(dispatches, 0);
+    assert.deepEqual(await readKey(port, 'welcome'), { kind: 'application', body: [valueRecord] });
+    assert.equal(dispatches, 1);
+});
+
+test('a terminal error received as a request does not produce a POEM reply', async t => {
+    const port = serverPort(t, await listenReadServer(() => assert.fail('unexpected dispatch'), {
+        discloseProtocolErrors: true,
+    }));
+    const unexpectedHeader = extraMetadata.split('\n\n').find(record => record.includes('.unexpected'));
+    assert.ok(unexpectedHeader);
+    for (const body of [metadataError, metadataError + '\n' + unexpectedHeader + '\n']) {
+        const response = await post(port, body);
+        assert.equal(response.status, 400);
+        assert.equal(await response.text(), '');
+    }
+});
+
 test('server rejects a transport-only media type before dispatch', async t => {
-    const port = serverPort(t, await listenReadServer(() => assert.fail('unexpected dispatch')));
-    const response = await post(port, readFixture, 'text/plain');
+    const port = serverPort(t, await listenReadServer(() => assert.fail('unexpected dispatch'), {
+        discloseProtocolErrors: true,
+    }));
+    const response = await post(port, extraMetadata, 'text/plain');
     assert.equal(response.status, 415);
     assert.equal(await response.text(), '');
 });

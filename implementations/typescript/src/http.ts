@@ -4,6 +4,7 @@ import { createServer, request, type IncomingMessage, type Server, type ServerRe
 import {
     decodeMessage,
     encodeMessage,
+    InvalidInitiationMetadata,
     InvalidMessage,
     MAX_BODY_BYTES,
     type BodyRecord,
@@ -15,6 +16,11 @@ const PATH = '/poem';
 export const MEDIA_TYPE = 'application/vnd.aeon.poem-experiment+telex';
 const DEADLINE_MS = 3_000;
 const READ_KEY = /^[a-z][a-z0-9-]{0,63}$/u;
+const INVALID_METADATA = 'poem.message.invalid-metadata';
+
+interface ReadServerOptions {
+    readonly discloseProtocolErrors?: boolean;
+}
 
 export type ReadOutcome =
     | { readonly kind: 'application'; readonly body: readonly BodyRecord[] }
@@ -92,14 +98,18 @@ export async function readKey(port: number, key: string, timeoutMs = DEADLINE_MS
     }
 }
 
-export async function listenReadServer(lookup: (key: string) => string | undefined): Promise<Server> {
+export async function listenReadServer(
+    lookup: (key: string) => string | undefined,
+    options: ReadServerOptions = {},
+): Promise<Server> {
+    const discloseProtocolErrors = options.discloseProtocolErrors === true;
     const server = createServer({
         headersTimeout: DEADLINE_MS,
         requestTimeout: DEADLINE_MS,
         connectionsCheckingInterval: 1_000,
         maxHeaderSize: 4_096,
     }, (incoming, response) => {
-        void handleRead(incoming, response, lookup);
+        void handleRead(incoming, response, lookup, discloseProtocolErrors);
     });
     server.maxConnections = 16;
     server.setTimeout(DEADLINE_MS, socket => socket.destroy());
@@ -112,6 +122,7 @@ async function handleRead(
     incoming: IncomingMessage,
     response: ServerResponse,
     lookup: (key: string) => string | undefined,
+    discloseProtocolErrors: boolean,
 ): Promise<void> {
     if (incoming.httpVersion !== '1.1') {
         rejectHttp(response, 505);
@@ -140,7 +151,19 @@ async function handleRead(
             throw new InvalidMessage('role');
         }
     } catch (error) {
-        rejectHttp(response, error instanceof InvalidMessage ? 400 : 500);
+        if (discloseProtocolErrors && error instanceof InvalidInitiationMetadata) {
+            if (performance.now() >= deadline) {
+                rejectHttp(response, 408);
+            } else {
+                sendTerminal(response, {
+                    role: 'protocol-error',
+                    interactionId: error.interactionId,
+                    errorId: INVALID_METADATA,
+                });
+            }
+        } else {
+            rejectHttp(response, error instanceof InvalidMessage ? 400 : 500);
+        }
         return;
     } finally {
         clearTimeout(timer);
@@ -151,17 +174,11 @@ async function handleRead(
     }
     try {
         const result = serveRead(initiation.body, lookup);
-        const terminal = encodeMessage({
+        sendTerminal(response, {
             role: 'application-response',
             interactionId: initiation.interactionId,
             body: [result],
         });
-        response.writeHead(200, {
-            'content-type': MEDIA_TYPE,
-            'content-length': Buffer.byteLength(terminal),
-            'cache-control': 'no-store',
-            connection: 'close',
-        }).end(terminal);
     } catch {
         rejectHttp(response, 500);
     }
@@ -204,5 +221,26 @@ async function readBody(message: IncomingMessage): Promise<Buffer> {
 function rejectHttp(response: ServerResponse, status: number): void {
     if (!response.destroyed) {
         response.writeHead(status, { 'content-length': 0, 'cache-control': 'no-store', connection: 'close' }).end();
+    }
+}
+
+function sendTerminal(response: ServerResponse, message: Parameters<typeof encodeMessage>[0]): void {
+    if (response.destroyed) {
+        return;
+    }
+    try {
+        const terminal = encodeMessage(message);
+        response.writeHead(200, {
+            'content-type': MEDIA_TYPE,
+            'content-length': Buffer.byteLength(terminal),
+            'cache-control': 'no-store',
+            connection: 'close',
+        }).end(terminal);
+    } catch {
+        if (response.headersSent) {
+            response.destroy();
+        } else {
+            rejectHttp(response, 500);
+        }
     }
 }
