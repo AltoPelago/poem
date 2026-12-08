@@ -13,9 +13,9 @@ Use [manifest.json](manifest.json) with the [experimental binding](../../README.
 
 Each `cases` entry selects a listener and its `discloseProtocolErrors` setting. Use a fresh listener per case. The read lookup maps `welcome` to `café`. The mutation listener starts with a fresh file-backed counter at revision zero. Start the one-way listener paused with capacity one.
 
-Send `request` as the raw HTTP body. Compare `response.status`, `response.contentType` and the exact bytes named by `response.body`. A `null` content type means the header is absent. A `null` body means zero bytes. A `204` also omits `Content-Length`, `Transfer-Encoding` and `Content-Encoding`.
+Send `request` as the raw HTTP body. Compare `response.status`, `response.contentType` and the exact bytes named by `response.body`. The response omits `Content-Encoding`, so HTTP libraries that transparently decompress bodies can compare the Telex bytes directly. A `null` content type means the header is absent. A `null` body means an empty HTTP payload. A `204` also omits `Content-Length` and `Transfer-Encoding`.
 
-Compare `effects.lookups` with the keys sent to the protected lookup. For a one-way `204`, verify the worker stayed idle before the acknowledgement, then release it and compare `effects.jobs` with the delivered messages in order. For a rejected one-way request, a valid follow-up must still fit in the paused queue. Compare `effects.revision` with the committed decimal revision for a mutation listener. A `null` revision applies to listeners without a counter.
+Compare `effects.lookups` with the keys sent to the protected lookup. For a one-way `204`, verify the worker stayed idle before the acknowledgement, then release it. After the first delivery, enqueue a distinct marker and let it run. Compare `effects.jobs` with the messages delivered before the marker, in order. For a rejected one-way request, the marker must fit while the queue is still paused. Resume the worker and verify only the marker runs. For a mutation listener, close the listener and writer, reopen the store, and compare the persisted decimal revision with `effects.revision`. A `null` revision applies to listeners without a counter.
 
 ## Staged transport scenarios
 
