@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import type { Server } from 'node:http';
+import { request, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -119,6 +119,40 @@ mutationTest('application and protocol rejections leave the counter unchanged', 
     const policy = await post(port, requestFixture.replace('value=poem.single.v1', 'value=poem.oneway.v1'));
     assert.equal(policy.status, 400);
     assert.equal(await policy.text(), '');
+    assert.equal(store.read(), 0n);
+});
+
+mutationTest('disconnecting an incomplete HTTP upload cannot apply its complete Telex operation', { timeout: 5000 }, async t => {
+    const { port, server, store } = await startFixture(t);
+    const bytes = Buffer.from(requestFixture);
+    const prefix = new Promise<void>(resolve => {
+        server.prependOnceListener('request', incoming => {
+            let received = 0;
+            incoming.on('data', chunk => {
+                received += chunk.length;
+                if (received === bytes.length) resolve();
+            });
+        });
+    });
+    const upload = request({
+        host: '127.0.0.1', port, path: '/poem', method: 'POST', agent: false,
+        headers: { 'content-type': MEDIA_TYPE, 'content-length': bytes.length + 1 },
+        signal: AbortSignal.timeout(2000),
+    });
+    const closed = new Promise<{ code: string | undefined }>(resolve => {
+        upload.once('error', (error: NodeJS.ErrnoException) => resolve({ code: error.code }));
+        upload.once('response', response => {
+            response.resume();
+            resolve({ code: `HTTP ${response.statusCode}` });
+        });
+    });
+    upload.write(bytes);
+    const received = await Promise.race([prefix.then(() => 'prefix'), closed]);
+    assert.equal(received, 'prefix');
+    assert.equal(store.read(), 0n);
+    upload.destroy();
+    assert.deepEqual(await closed, { code: 'ECONNRESET' });
+    await closeServer(server);
     assert.equal(store.read(), 0n);
 });
 

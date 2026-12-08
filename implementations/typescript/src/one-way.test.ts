@@ -75,6 +75,37 @@ test('queue capacity covers waiting and active work', { timeout: 5000 }, async t
     assert.deepEqual(consumed, ['first', 'second', 'third']);
 });
 
+test('invalid UTF-8 does not occupy a paused queue slot', { timeout: 5000 }, async t => {
+    const events = new EventEmitter();
+    const consumed: string[] = [];
+    const { server, resume } = await listenOneWayServer(message => {
+        consumed.push(message);
+        events.emit('consumed', message);
+    }, { capacity: 1, startPaused: true });
+    const port = serverPort(t, server);
+    const malformed = Buffer.from(fixture);
+    const scalar = malformed.indexOf(Buffer.from('é'));
+    assert.ok(scalar >= 0);
+    // A replacement decoder could accept the resulting string as an ordinary message.
+    malformed[scalar + 1] = 0x28;
+    const invalid = await fetch(`http://127.0.0.1:${port}/poem`, {
+        method: 'POST', headers: { 'content-type': MEDIA_TYPE }, body: malformed,
+        signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.headers.get('content-type'), null);
+    assert.equal((await invalid.arrayBuffer()).byteLength, 0);
+    assert.deepEqual(await sendOneWay(port, 'valid'), { kind: 'handed-off' });
+    assert.deepEqual(consumed, []);
+    const full = await post(port, fixture);
+    assert.equal(full.status, 503);
+    assert.equal(await full.text(), '');
+    const first = once(events, 'consumed');
+    resume();
+    assert.deepEqual(await first, ['valid']);
+    assert.deepEqual(consumed, ['valid']);
+});
+
 test('a worker rejection releases capacity and does not stop later jobs', { timeout: 5000 }, async t => {
     const events = new EventEmitter();
     const { server, resume } = await listenOneWayServer(async message => {
