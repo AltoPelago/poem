@@ -44,6 +44,12 @@ export class InvalidMessage extends Error {
     }
 }
 
+export class InvalidInitiationMetadata extends InvalidMessage {
+    constructor(readonly interactionId: string) {
+        super('metadata');
+    }
+}
+
 export function encodeMessage(message: PoemMessage): string {
     const records: TelexRecord[] = [
         { header: HEADER, kind: 'ObjectNode' },
@@ -114,6 +120,10 @@ export function decodeMessage(bytes: Uint8Array): PoemMessage {
         return { role, interactionId, errorId };
     }
     if (headers.length !== 5) {
+        // Only a validated initiation prefix can scope a reply to extra metadata.
+        if (role === 'initiation') {
+            throw new InvalidInitiationMetadata(interactionId);
+        }
         throw new InvalidMessage('metadata');
     }
     return { role, interactionId, body };
