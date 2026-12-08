@@ -22,6 +22,11 @@ const limits = {
     maxEvents: 64,
     maxPathDepth: 16,
 };
+const wireOptions = {
+    profile: COMPLETE_AES_PROFILE,
+    projection: AEON_DOCUMENT_PROJECTION,
+    limits,
+};
 
 export type BodyRecord = TelexRecord & { readonly path: string; readonly header?: never };
 type Content = {
@@ -59,11 +64,7 @@ export function encodeMessage(message: PoemMessage): string {
             throw new RangeError('POEM value exceeds the maximum Telex line length');
         }
     }
-    const text = encodeTelex(records, {
-        profile: COMPLETE_AES_PROFILE,
-        projection: AEON_DOCUMENT_PROJECTION,
-        limits,
-    });
+    const text = encodeTelex(records, wireOptions);
     decodeMessage(Buffer.from(text));
     return text;
 }
@@ -73,12 +74,14 @@ export function decodeMessage(bytes: Uint8Array): PoemMessage {
     try {
         const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
         parsed = parseTelex(text, { limits });
+        // The pinned reader can mark numeric escapes of printable scalars canonical.
+        if (!parsed.canonical || parsed.profile !== COMPLETE_AES_PROFILE || !parsed.profileExplicit
+            || parsed.projection !== AEON_DOCUMENT_PROJECTION || !parsed.projectionExplicit
+            || !validateTelex(parsed, { limits }).valid
+            || encodeTelex(parsed.records, wireOptions) !== text) {
+            throw new InvalidMessage('representation');
+        }
     } catch {
-        throw new InvalidMessage('representation');
-    }
-    if (!parsed.canonical || parsed.profile !== COMPLETE_AES_PROFILE || !parsed.profileExplicit
-        || parsed.projection !== AEON_DOCUMENT_PROJECTION || !parsed.projectionExplicit
-        || !validateTelex(parsed, { limits }).valid) {
         throw new InvalidMessage('representation');
     }
 

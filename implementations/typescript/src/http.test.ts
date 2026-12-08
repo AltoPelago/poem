@@ -93,6 +93,8 @@ const rejectedRequests = [
     ['unknown header', readFixture.replace('path=$.key', 'header=$.["aeon:poem"].future\nkind=StringLiteral\nvalue=1\n\npath=$.key')],
     ['missing projection', missingProjection],
     ['body-only stream', 'telex.aes=1\n\npath=$.key\nkind=StringLiteral\nvalue=welcome\n'],
+    ['noncanonical escape in a read key', readFixture.replace('value=welcome', 'value=\\u{77}elcome')],
+    ['noncanonical escape in protocol metadata', readFixture.replace('value=poem.v1', 'value=\\u{70}oem.v1')],
 ] as const;
 
 for (const [name, body] of rejectedRequests) {
@@ -139,6 +141,14 @@ for (const [reason, change] of rejectedTerminals) {
 
 test('invalid UTF-8 cannot complete a read', async t => {
     const port = await replyServer(t, (_id, response) => send(response, Buffer.from([0xff])));
+    assert.deepEqual(await readKey(port, 'welcome'), { kind: 'unknown', reason: 'representation' });
+});
+
+test('noncanonical escapes cannot complete a read', async t => {
+    const port = await replyServer(t, (interactionId, response) => {
+        const terminal = terminalFixture.replace(fixtureId, interactionId).replace('value=café', 'value=caf\\u{E9}');
+        send(response, terminal);
+    });
     assert.deepEqual(await readKey(port, 'welcome'), { kind: 'unknown', reason: 'representation' });
 });
 
