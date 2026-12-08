@@ -1,6 +1,6 @@
 # POEM
 
-The experimental TypeScript implementation supports a single-response read and one-way queue handoff over HTTP/1.1. The tests run on IPv4 loopback and use the pinned npm release of the AEON AES codec. The wire fixtures live at the repository root for reuse by the Rust implementation.
+The experimental TypeScript implementation supports single-response reads and mutations and one-way queue handoff over HTTP/1.1. The tests run on IPv4 loopback and use the pinned npm release of the AEON AES codec. The wire fixtures live at the repository root for reuse by the Rust implementation.
 
 ## Run the TypeScript proof
 
@@ -10,6 +10,8 @@ From the repository root, install the locked dependencies, build and run the tes
 npm --prefix implementations/typescript ci
 npm --prefix implementations/typescript test
 ```
+
+The mutation cases run on Node.js 24 or later with built-in SQLite. Earlier supported Node versions run the read and one-way tests. [Node.js SQLite API](https://nodejs.org/download/release/v24.22.2/docs/api/sqlite.html)
 
 The built client and server are available from `implementations/typescript/dist/http.js`.
 
@@ -48,6 +50,34 @@ try {
 - The peer is the configured loopback port. Node binds each response to its initiating HTTP request. Within that exchange the client also checks the POEM version, policy, terminal role and exact interaction ID. Each call creates a fresh ID. A deadline expires at or after the monotonic deadline instant. An invalid terminal, transport failure or deadline leaves the outcome unknown. The client sends a single request, follows zero redirects and sends no reply to a rejected terminal.
 - The server returns an empty HTTP rejection for bad routing or method (`404`/`405`), unsupported version of HTTP (`505`), unsupported HTTP representation (`415`), and invalid POEM/Telex input (`400`) when the connection remains usable. A post-decode admission deadline yields `408` if the connection is still open. The server may close for an over-limit, timed-out or incomplete upload. Unexpected backend failures return a bodyless `500` when possible. All non-200 statuses are HTTP outcomes only.
 
+### Single-response counter mutation
+
+- `listenMutationServer(store)` uses the same single-response HTTP binding. `incrementCounter(port)` sends one `StringLiteral` with `$.operation = "increment"`. Each admitted operation increments the file-backed counter from its initial value of zero. The integer counter is also its revision.
+- Under HTTP `200`, the correlated application response carries a `StringLiteral` with `$.status = "committed"` and a `NumberLiteral` at `$.revision`. The SQLite store takes the revision inside the write transaction and returns it after `COMMIT` succeeds. The proof uses a rollback journal, `synchronous = EXTRA`, and `fullfsync` on the file-backed connection. [SQLite durability settings](https://www.sqlite.org/pragma.html#pragma_synchronous)
+- `readKey(port, "counter")` on the mutation listener reads the currently committed counter as a decimal string at `$.value`. Invalid operation bodies give an application error. Storage failures surface as HTTP `500` when a response is possible.
+- Losing the terminal after commit leaves the initiator with an unknown outcome. The client sends one request and performs no automatic retry. A new read can observe the persisted counter. The test drops the connection before writing the terminal, then opens a new connection and listener to verify exactly one increment.
+
+The caller owns the store connection and closes it after the listener drains.
+
+```js
+import { CounterStore } from './implementations/typescript/dist/counter-store.js';
+import { incrementCounter, listenMutationServer, readKey } from './implementations/typescript/dist/http.js';
+
+const store = new CounterStore('counter.sqlite');
+try {
+    const server = await listenMutationServer(store);
+    try {
+        const port = server.address().port;
+        console.log(await incrementCounter(port));
+        console.log(await readKey(port, 'counter'));
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
+} finally {
+    store.close();
+}
+```
+
 ### One-way queue handoff
 
 - `listenOneWayServer(consume, { capacity, startPaused })` installs a one-way listener at `POST /poem`. Each listener accepts its configured policy. `sendOneWay(port, message)` sends one `StringLiteral` at `$.message` and omits the optional interaction ID. If supplied by a peer, the ID is a claim with no deduplication or admission authority.
@@ -57,7 +87,7 @@ try {
 
 ### Shared transport limits
 
-Both listeners bind IPv4 loopback with up to 16 connections. The three-second admission deadline starts when Node delivers the parsed HTTP request to the handler. Node checks its header and request timers periodically and applies a separate three-second socket inactivity limit. The client default is three seconds. Each document is limited to 16 KiB on the wire, 8 KiB decoded payload, 4 KiB per line, 64 records and path depth 16, with other structural limits from the AES codec. Local values longer than 4,090 UTF-16 code units fail before encoding. The AES codec enforces the exact encoded line length, including multibyte characters and escaping. This profile assumes a trusted local peer and uses no authenticated integrity or confidentiality.
+All listeners bind IPv4 loopback with up to 16 connections. The three-second admission deadline starts when Node delivers the parsed HTTP request to the handler. Node checks its header and request timers periodically and applies a separate three-second socket inactivity limit. The client default is three seconds. Each document is limited to 16 KiB on the wire, 8 KiB decoded payload, 4 KiB per line, 64 records and path depth 16, with other structural limits from the AES codec. Local values longer than 4,090 UTF-16 code units fail before encoding. The AES codec enforces the exact encoded line length, including multibyte characters and escaping. This profile assumes a trusted local peer and uses no authenticated integrity or confidentiality.
 
 ## Fixtures
 
@@ -65,5 +95,6 @@ Both listeners bind IPv4 loopback with up to 16 connections. The three-second ad
 - [Missing projection](vectors/http/read-missing-projection.telex) removes the projection line. The expected result is HTTP `400`, an empty response and zero application dispatches.
 - [Extra initiation metadata](vectors/http/read-extra-metadata.telex) yields HTTP `400` by default. With disclosure enabled, the same request yields the [correlated protocol-error terminal](vectors/http/read-invalid-metadata-error.telex) under HTTP `200`. Both cases leave the application undispatched.
 - [One-way initiation](vectors/http/one-way-request.telex) queues `café` on the one-way listener and receives a bodyless HTTP `204`. The paused-worker test verifies the acknowledgement before execution.
+- [Increment request](vectors/http/increment-request.telex) advances a fresh counter to revision 1 and returns the [committed terminal](vectors/http/increment-committed-response.telex).
 
 The tests also exercise unsupported metadata, misrouted terminals, an alternate-peer redirect and attempted delivery after timeout. The header mapping is an experimental assignment for this proof.

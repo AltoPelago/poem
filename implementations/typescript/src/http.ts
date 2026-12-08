@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { CounterStore } from './counter-store.js';
 import {
     decodeMessage,
     encodeMessage,
@@ -30,16 +31,16 @@ interface OneWayServerOptions {
     readonly startPaused?: boolean;
 }
 
-type ReadListener = {
+type SingleListener = {
     readonly policy: typeof SINGLE_POLICY;
-    readonly lookup: (key: string) => string | undefined;
+    readonly execute: (body: readonly BodyRecord[]) => readonly BodyRecord[];
     readonly discloseProtocolErrors: boolean;
 };
 type OneWayListener = {
     readonly policy: typeof ONE_WAY_POLICY;
     readonly queue: OneWayQueue;
 };
-type Listener = ReadListener | OneWayListener;
+type Listener = SingleListener | OneWayListener;
 
 type ReadTerminal =
     | { readonly kind: 'application'; readonly body: readonly BodyRecord[] }
@@ -52,11 +53,19 @@ export type ReadOutcome = ReadTerminal | UnknownOutcome;
 export type OneWayOutcome = Handoff | UnknownOutcome;
 
 export async function readKey(port: number, key: string, timeoutMs = DEADLINE_MS): Promise<ReadOutcome> {
+    return await sendSingle(port, { path: '$.key', kind: 'StringLiteral', value: key }, timeoutMs);
+}
+
+export async function incrementCounter(port: number, timeoutMs = DEADLINE_MS): Promise<ReadOutcome> {
+    return await sendSingle(port, { path: '$.operation', kind: 'StringLiteral', value: 'increment' }, timeoutMs);
+}
+
+async function sendSingle(port: number, record: BodyRecord, timeoutMs: number): Promise<ReadOutcome> {
     const interactionId = randomUUID();
     return await exchange<ReadTerminal>(port, timeoutMs, 200, {
         role: 'initiation',
         interactionId,
-        body: [{ path: '$.key', kind: 'StringLiteral', value: key }],
+        body: [record],
     }, async response => {
         if (!hasRepresentation(response)) {
             response.destroy();
@@ -168,9 +177,17 @@ export async function listenReadServer(
     lookup: (key: string) => string | undefined,
     options: ReadServerOptions = {},
 ): Promise<Server> {
+    return await listenSingle(body => [serveRead(body, lookup)], options);
+}
+
+export async function listenMutationServer(store: CounterStore, options: ReadServerOptions = {}): Promise<Server> {
+    return await listenSingle(body => serveCounter(body, store), options);
+}
+
+async function listenSingle(execute: SingleListener['execute'], options: ReadServerOptions): Promise<Server> {
     return await listen(createHttpServer({
         policy: SINGLE_POLICY,
-        lookup,
+        execute,
         discloseProtocolErrors: options.discloseProtocolErrors === true,
     }));
 }
@@ -274,11 +291,11 @@ async function handleRequest(
         if (initiation.policy === ONE_WAY_POLICY && listener.policy === ONE_WAY_POLICY) {
             acceptOneWay(initiation.body, listener.queue, response);
         } else if (initiation.policy === SINGLE_POLICY && listener.policy === SINGLE_POLICY) {
-            const result = serveRead(initiation.body, listener.lookup);
+            const body = listener.execute(initiation.body);
             sendTerminal(response, {
                 role: 'application-response',
                 interactionId: initiation.interactionId,
-                body: [result],
+                body,
             });
         }
     } catch {
@@ -317,6 +334,22 @@ function serveRead(body: readonly BodyRecord[], lookup: (key: string) => string 
     return value === undefined
         ? { path: '$.error', kind: 'StringLiteral', value: 'not-found' }
         : { path: '$.value', kind: 'StringLiteral', value };
+}
+
+function serveCounter(body: readonly BodyRecord[], store: CounterStore): readonly BodyRecord[] {
+    const [operation] = body;
+    if (operation?.path === '$.key') {
+        return [serveRead(body, key => key === 'counter' ? store.read().toString() : undefined)];
+    }
+    if (body.length !== 1 || operation?.path !== '$.operation' || operation.kind !== 'StringLiteral'
+        || operation.value !== 'increment') {
+        return [{ path: '$.error', kind: 'StringLiteral', value: 'invalid-mutation' }];
+    }
+    const revision = store.increment();
+    return [
+        { path: '$.status', kind: 'StringLiteral', value: 'committed' },
+        { path: '$.revision', kind: 'NumberLiteral', value: revision.toString() },
+    ];
 }
 
 function hasRepresentation(message: IncomingMessage): boolean {
