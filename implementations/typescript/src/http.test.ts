@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import http, { createServer, request, type Server, type ServerResponse } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { test, type TestContext } from 'node:test';
-import { setTimeout as wait } from 'node:timers/promises';
 import { listenReadServer, MEDIA_TYPE, readKey } from './http.js';
 import { decodeMessage, encodeMessage, InvalidInitiationMetadata, SINGLE_POLICY } from './poem.js';
 
@@ -280,7 +279,7 @@ test('a deadline abort wins while the peer holds its terminal', { timeout: 5000 
     const deadline = new AbortController();
     const progress = new EventEmitter();
     t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
-    const outbound = watchOutboundRequests(t);
+    const assertNoFollowUp = watchOutboundRequests(t);
     let reply: (() => void) | undefined;
     const port = await replyServer(t, (interactionId, response) => {
         reply = () => send(response, terminalFixture.replace(fixtureId, interactionId));
@@ -294,7 +293,7 @@ test('a deadline abort wins while the peer holds its terminal', { timeout: 5000 
     const outcome = await pending;
     assert.deepEqual(outcome, { kind: 'unknown', reason: 'timeout' });
     reply();
-    await assertNoFollowUp(outbound);
+    await assertNoFollowUp();
     assert.deepEqual(outcome, { kind: 'unknown', reason: 'timeout' });
 });
 
@@ -413,29 +412,31 @@ for (const [name, alter, expected] of [
         { kind: 'unknown', reason: 'metadata' }],
 ] as const) {
     test(`a protocol-error terminal with ${name} triggers no follow-up request`, { timeout: 5000 }, async t => {
-        const outbound = watchOutboundRequests(t);
+        const assertNoFollowUp = watchOutboundRequests(t);
         const port = await replyServer(t, (interactionId, response) => {
             send(response, alter(interactionId));
         });
         assert.deepEqual(await readKey(port, 'welcome'), expected);
-        await assertNoFollowUp(outbound);
+        await assertNoFollowUp();
     });
 }
 
-function watchOutboundRequests(t: TestContext): () => number {
+function watchOutboundRequests(t: TestContext): () => Promise<void> {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const outbound = t.mock.method(http, 'request');
     syncBuiltinESMExports();
     t.after(() => {
+        t.mock.timers.reset();
         outbound.mock.restore();
         syncBuiltinESMExports();
     });
-    return () => outbound.mock.callCount();
-}
-
-async function assertNoFollowUp(outbound: () => number): Promise<void> {
-    // Observe attempts at the client, including delayed sends that the peer has yet to read.
-    await wait(50);
-    assert.equal(outbound(), 1);
+    return async () => {
+        // Run deferred sends before restoring the request spy and closing this exchange's peer.
+        await new Promise<void>(resolve => setImmediate(resolve));
+        t.mock.timers.runAll();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.equal(outbound.mock.callCount(), 1);
+    };
 }
 
 function post(port: number, body: string, contentType = MEDIA_TYPE): Promise<Response> {
