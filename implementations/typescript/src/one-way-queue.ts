@@ -8,10 +8,11 @@ export class OneWayQueue {
         private readonly consume: (message: string) => void | Promise<void>,
         private readonly capacity: number,
         private paused: boolean,
+        private readonly isListening: () => boolean,
     ) {}
 
     admit(message: string): boolean {
-        if (this.closed || this.messages.length + Number(this.active) >= this.capacity) {
+        if (!this.isOpen() || this.messages.length + Number(this.active) >= this.capacity) {
             return false;
         }
         this.messages.push(message);
@@ -36,7 +37,7 @@ export class OneWayQueue {
     }
 
     private schedule(): void {
-        if (this.closed || this.paused || this.active || this.scheduled || this.messages.length === 0) {
+        if (!this.isOpen() || this.paused || this.active || this.scheduled || this.messages.length === 0) {
             return;
         }
         this.scheduled = setImmediate(() => {
@@ -46,7 +47,7 @@ export class OneWayQueue {
     }
 
     private async run(): Promise<void> {
-        if (this.closed || this.paused) {
+        if (!this.isOpen() || this.paused) {
             return;
         }
         const message = this.messages.shift();
@@ -62,5 +63,13 @@ export class OneWayQueue {
             this.active = false;
             this.schedule();
         }
+    }
+
+    private isOpen(): boolean {
+        // Node stops listening before its close event while active HTTP connections drain.
+        if (!this.closed && !this.isListening()) {
+            this.close();
+        }
+        return !this.closed;
     }
 }

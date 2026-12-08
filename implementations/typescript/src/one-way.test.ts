@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createConnection, createServer as createTcpServer, type Socket } from 'node:net';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { listenOneWayServer, listenReadServer, MEDIA_TYPE, sendOneWay } from './http.js';
@@ -106,6 +107,40 @@ test('a closed listener discards waiting jobs', async () => {
     assert.deepEqual(consumed, []);
 });
 
+test('shutdown rejects new admissions and discards waiting jobs while an upload drains', async () => {
+    const consumed: string[] = [];
+    const { server, resume } = await listenOneWayServer(message => { consumed.push(message); }, { startPaused: true });
+    const port = portOf(server);
+    let socket: Socket | undefined;
+    let shutdown: Promise<void> | undefined;
+    const closeServer = () => new Promise<void>(resolve => server.close(() => resolve()));
+    try {
+        assert.deepEqual(await sendOneWay(port, 'waiting'), { kind: 'handed-off' });
+        const started = once(server, 'request');
+        const replies: Buffer[] = [];
+        socket = createConnection(port, '127.0.0.1');
+        socket.setTimeout(2000, () => socket?.destroy(new Error('Upload control timed out')));
+        socket.on('data', chunk => replies.push(chunk));
+        const drained = once(socket, 'end');
+        await once(socket, 'connect');
+        socket.write('POST /poem HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: '
+            + MEDIA_TYPE + '\r\nContent-Length: ' + Buffer.byteLength(fixture) + '\r\n\r\n');
+        await started;
+        resume();
+        shutdown = closeServer();
+        await nextTurn();
+        assert.deepEqual(consumed, []);
+        socket.write(fixture);
+        await drained;
+        assert.match(Buffer.concat(replies).toString('utf8'), /^HTTP\/1\.1 503 /u);
+        await shutdown;
+        assert.deepEqual(consumed, []);
+    } finally {
+        socket?.destroy();
+        await (shutdown ?? closeServer());
+    }
+});
+
 test('one-way admission failures return only HTTP rejection', async t => {
     const events = new EventEmitter();
     const consumed: string[] = [];
@@ -168,6 +203,20 @@ test('sender does not treat POEM content or invalid 204 framing as handoff', asy
     assert.deepEqual(await sendOneWay(poemed, 'café'), { kind: 'unknown', reason: 'http-status', status: 200 });
     assert.deepEqual(await sendOneWay(wrongLength, 'café'), { kind: 'unknown', reason: 'representation' });
     assert.deepEqual(await sendOneWay(withType, 'café'), { kind: 'unknown', reason: 'representation' });
+});
+
+test('an HTTP parser error after the acknowledgement headers prevents handoff', async t => {
+    const server = createTcpServer(socket => {
+        socket.once('data', () => {
+            socket.end('HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\nunexpected bytes');
+        });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    assert.deepEqual(await sendOneWay(address.port, 'café'), { kind: 'unknown', reason: 'transport' });
 });
 
 test('a missing acknowledgement times out without a retry', async t => {

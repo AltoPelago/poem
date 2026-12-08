@@ -108,6 +108,7 @@ async function exchange<T>(
     const body = encodeMessage(message);
     const deadline = performance.now() + timeoutMs;
     const signal = AbortSignal.timeout(timeoutMs);
+    let requestFailure: Error | undefined;
 
     try {
         const response = await new Promise<IncomingMessage>((resolve, reject) => {
@@ -121,7 +122,10 @@ async function exchange<T>(
                 signal,
                 headers: { 'content-type': MEDIA_TYPE, 'content-length': Buffer.byteLength(body) },
             }, resolve);
-            outgoing.once('error', reject);
+            outgoing.once('error', error => {
+                requestFailure = error;
+                reject(error);
+            });
             outgoing.once('upgrade', (response, socket) => {
                 socket.destroy();
                 resolve(response);
@@ -141,6 +145,10 @@ async function exchange<T>(
             return { kind: 'unknown', reason: 'representation' };
         }
         const result = await complete(response);
+        if (requestFailure !== undefined) {
+            // Headers can arrive before the parser reports an error on the same exchange.
+            throw requestFailure;
+        }
         if (performance.now() >= deadline) {
             return { kind: 'unknown', reason: 'timeout' };
         }
@@ -160,11 +168,11 @@ export async function listenReadServer(
     lookup: (key: string) => string | undefined,
     options: ReadServerOptions = {},
 ): Promise<Server> {
-    return await listen({
+    return await listen(createHttpServer({
         policy: SINGLE_POLICY,
         lookup,
         discloseProtocolErrors: options.discloseProtocolErrors === true,
-    });
+    }));
 }
 
 export interface OneWayServer {
@@ -181,13 +189,14 @@ export async function listenOneWayServer(
     if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) {
         throw new RangeError('Expected a one-way queue capacity from 1 to 64');
     }
-    const queue = new OneWayQueue(consume, capacity, options.startPaused === true);
-    const server = await listen({ policy: ONE_WAY_POLICY, queue });
+    const queue = new OneWayQueue(consume, capacity, options.startPaused === true, () => server.listening);
+    const server = createHttpServer({ policy: ONE_WAY_POLICY, queue });
     server.once('close', () => queue.close());
+    await listen(server);
     return { server, pause: () => queue.pause(), resume: () => queue.resume() };
 }
 
-async function listen(listener: Listener): Promise<Server> {
+function createHttpServer(listener: Listener): Server {
     const server = createServer({
         headersTimeout: DEADLINE_MS,
         requestTimeout: DEADLINE_MS,
@@ -198,6 +207,10 @@ async function listen(listener: Listener): Promise<Server> {
     });
     server.maxConnections = 16;
     server.setTimeout(DEADLINE_MS, socket => socket.destroy());
+    return server;
+}
+
+async function listen(server: Server): Promise<Server> {
     server.listen(0, HOST);
     await once(server, 'listening');
     return server;
