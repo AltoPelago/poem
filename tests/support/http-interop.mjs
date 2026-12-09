@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { constants } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createConnection } from 'node:net';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -22,12 +23,13 @@ const HOST = '127.0.0.1';
 const IO_MS = 5_000;
 const MAX_WIRE_BYTES = 32_768;
 const filename = process.platform === 'win32' ? 'http_interop.exe' : 'http_interop';
-const rust = process.env.POEM_RUST_PEER ?? fileURLToPath(
+const rust = resolve(process.env.POEM_RUST_PEER ?? fileURLToPath(
     new URL('../../implementations/rust/target/debug/examples/' + filename, import.meta.url),
-);
+));
 
 export async function checkRustPeer() {
     try {
+        assert.ok((await stat(rust)).isFile(), 'Rust peer path must name a file');
         await access(rust, constants.X_OK);
     } catch (cause) {
         throw new Error('Build the Rust http_interop example first. See the interoperability commands in README.md.', { cause });
