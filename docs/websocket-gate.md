@@ -46,7 +46,7 @@ A supplemental Node.js 20.0.0 run on the same merged source passed all 15 native
 
 ## Reproduce
 
-Run from the repository root with the above toolchains, populated npm and Cargo caches, and IPv4 loopback available. The default revision reproduces the merged baseline. To repeat with the checked-in WebSocket manifest and its assertions, set `revision` to the commit containing this gate record before running the block. The shell below runs the proof in a fresh Git archive and removes the temporary checkout and build output on success, failure, or a catchable interruption.
+Run from the repository root with the above toolchains, populated npm and Cargo caches, and IPv4 loopback available. The default revision reproduces the merged baseline. To repeat with the checked-in WebSocket manifest and its assertions, set `revision` to the commit containing this gate record before running the block. The shell below prints the temporary archive path before building and removes that directory after a successful run or an ordinary command failure. An interruption during allocation or deletion can leave scratch files.
 
 ```sh
 (
@@ -60,8 +60,10 @@ Run from the repository root with the above toolchains, populated npm and Cargo 
   cleanup() {
       result=$?
       trap '' HUP INT TERM
-      if ! (cd / && rm -rf -- "$archive_dir") && [ "$result" -eq 0 ]; then
-          result=1
+      if ! cd / || ! rm -rf -- "$archive_dir"; then
+          if [ "$result" -eq 0 ]; then
+              result=1
+          fi
       fi
       exit "$result"
   }
@@ -69,6 +71,7 @@ Run from the repository root with the above toolchains, populated npm and Cargo 
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  printf 'Proof scratch directory %s\n' "$archive_dir"
   git archive --output="$archive_dir/gate.tar" "$revision"
   tar -xf "$archive_dir/gate.tar" -C "$archive_dir"
   cd "$archive_dir"
