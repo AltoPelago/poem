@@ -20,13 +20,14 @@ This contract covers the experimental TypeScript and Rust Telex bindings on trus
 | Ready | Prepare a canonical initiation and start the exchange | Enter Waiting for one terminal. HTTP opens a fresh exchange. WebSocket reserves the ID and records pending policy and deadline before queuing the outbound message. Rust can hold a prepared command before entering the pending map. |
 | Waiting | A complete application terminal matches representation, policy, role, scope and UUID, and settles before the deadline | Finish with the application body. A valid empty application body is allowed. |
 | Waiting | A complete protocol-error terminal passes the same checks and settles before the deadline | Finish with the error identifier. Send no follow-up protocol error. |
-| Waiting | HTTP fails status, framing, representation, role, policy or correlation checks | Finish unknown with the binding's available diagnostic. A duplicate or conflicting second Telex terminal appended in the same HTTP body invalidates the body instead of settling the first terminal. |
+| Waiting | HTTP delivers an interim informational response such as `100` or `103` | Continue waiting for the final HTTP response. An HTTP `101` upgrade instead fails the status check. |
+| Waiting | HTTP fails final status, framing, representation, role, policy or correlation checks | Finish unknown with the binding's available diagnostic. A duplicate or conflicting second Telex terminal appended in the same HTTP body invalidates the body instead of settling the first terminal. |
 | Waiting | WebSocket receives unrelated, stale, malformed or wrong-policy input or an unmatched terminal | Keep the pending interaction. An independently valid inbound initiation takes the responder path. A one-way acknowledgement cannot settle a single-response wait. |
 | Waiting | Deadline wins, or a matching terminal reaches settlement at or after the deadline | Finish unknown timeout. Release pending state. |
 | Waiting | Local close, observed transport loss or send failure ends the exchange first | Finish unknown transport. Release pending state. |
 | Finished | Duplicate, conflicting, unsolicited or late terminal | Keep the original result. WebSocket discards messages with no matching live waiter. HTTP exchanges are separate and a later exchange must validate its own UUID. |
 
-HTTP single-response requires HTTP/1.1 `200`, the Telex media type without content coding, and one canonical terminal body. A non-`200` status gives an HTTP-status reason under unknown. The TypeScript client checks a parser error observed on the originating request before reporting success. Rust drives the same connection through settlement and rejects parser failure or unread buffered bytes. [TypeScript HTTP client](../implementations/typescript/src/http.ts) · [Rust HTTP client](../implementations/rust/src/http/client.rs)
+HTTP single-response requires HTTP/1.1 `200`, the Telex media type without content coding, and one canonical terminal body. An unexpected final status or `101` upgrade gives an HTTP-status reason under unknown if that response reaches the status check. The TypeScript client checks a parser error observed on the originating request before reporting success. Rust drives the same connection through settlement and rejects parser failure or unread buffered bytes. [TypeScript HTTP client](../implementations/typescript/src/http.ts) · [Rust HTTP client](../implementations/rust/src/http/client.rs)
 
 ### Responder
 
@@ -56,7 +57,8 @@ WebSocket responders in these builds emit no POEM protocol-error terminals. Thei
 | Ready | Prepare a canonical one-way initiation and start the exchange | Enter Waiting for the binding acknowledgement. A WebSocket waiter is registered before the outbound frame is queued. There are zero POEM terminals for this policy. |
 | Waiting | Valid HTTP `204` or matching WebSocket `accepted` reaches settlement before the deadline | Finish handed off to the receiver's in-memory queue. |
 | Waiting | Matching WebSocket `full` reaches settlement before the deadline | Finish with explicit queue-full rejection. The receiver did not insert that attempt. |
-| Waiting | HTTP returns another status or an invalid acknowledgement | Finish unknown with an HTTP-status, representation or transport reason as applicable. This includes HTTP `503`. |
+| Waiting | HTTP delivers an interim informational response such as `100` or `103` | Continue waiting for the final HTTP response. An HTTP `101` upgrade instead fails the status check. |
+| Waiting | HTTP returns an unexpected final status, an upgrade or an invalid acknowledgement | Finish unknown with an HTTP-status, representation or transport reason as applicable. This includes HTTP `503`. |
 | Waiting | WebSocket receives a malformed or unrelated acknowledgement, or a POEM terminal | Keep waiting. A POEM terminal with the same UUID still cannot settle a one-way wait. |
 | Waiting | Deadline wins or a matching valid acknowledgement reaches settlement at or after the deadline | Finish unknown timeout. |
 | Waiting | Send failure, local close or observed transport loss ends the exchange first | Finish unknown transport. A worker may still consume a job already admitted. |
@@ -67,8 +69,9 @@ WebSocket responders in these builds emit no POEM protocol-error terminals. Thei
 | State | Event and guard | Transition and output |
 | --- | --- | --- |
 | Validating | Complete input fails carrier, policy, initiation, body or required UUID checks | Finish without admission. HTTP can use a transport rejection. A WebSocket policy or message rejection is silent. |
+| Validating | An otherwise valid HTTP initiation reaches admission at or after the receiver cutoff | Finish without queue insertion. Return an empty `408` where a response is available. |
 | Validating | WebSocket receives an already recorded inbound UUID or a new UUID beyond its history bound | Finish without admission. A replay is silent. History exhaustion closes the connection. |
-| Validating | The queue is open and has capacity after counting waiting jobs and active work | Append to the FIFO and enter Admitted. Attempt the binding's admission acknowledgement. WebSocket remembers the ID before queue admission. |
+| Validating | The initiation passes binding checks and the open queue has capacity after counting waiting jobs and active work | Append to the FIFO and enter Admitted. Attempt the binding's admission acknowledgement. WebSocket remembers the ID before queue admission. |
 | Validating | The queue is full or closing | Finish without admission. HTTP can reply with an empty `503` if it can still respond. WebSocket sends `full` for saturation on an active queue. Shutdown can close the socket instead of sending an acknowledgement. |
 | Admitted | The carrier drops or cannot write the acknowledgement | Keep the queue state. Transport failure may end the sender's wait. It does not undo admission. |
 | Admitted | Worker is idle, unpaused and chooses the head | Dequeue and enter Active. An acknowledgement can already be sent while the worker is paused. |
