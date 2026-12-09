@@ -19,6 +19,13 @@ pub(crate) struct Queue {
     capacity: usize,
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) enum Admission {
+    Accepted,
+    Full,
+    Closed,
+}
+
 struct ActiveJob(Arc<Queue>);
 
 impl Drop for ActiveJob {
@@ -42,13 +49,20 @@ impl Queue {
     }
 
     pub(crate) fn admit(&self, message: String) -> bool {
+        self.admission(message) == Admission::Accepted
+    }
+
+    pub(crate) fn admission(&self, message: String) -> Admission {
         let mut state = self.state.lock().expect("queue lock");
-        if state.closed || state.waiting.len() + usize::from(state.active) >= self.capacity {
-            return false;
+        if state.closed {
+            return Admission::Closed;
+        }
+        if state.waiting.len() + usize::from(state.active) >= self.capacity {
+            return Admission::Full;
         }
         state.waiting.push_back(message);
         self.changed.notify_one();
-        true
+        Admission::Accepted
     }
 
     pub(crate) fn pause(&self, paused: bool) {

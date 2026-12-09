@@ -17,10 +17,10 @@ use tokio::{
     time::timeout,
 };
 
-use crate::counter::CounterStore;
+use crate::{counter::CounterStore, queue::Queue};
 
 pub use crate::http::DEFAULT_DEADLINE;
-pub use session::{Peer, ReadInputError, ReadOutcome, Unknown};
+pub use session::{HandoffOutcome, Peer, ReadInputError, ReadOutcome, Unknown};
 
 const HOST_IP: Ipv4Addr = Ipv4Addr::LOCALHOST;
 const PATH: &str = "/poem";
@@ -33,6 +33,7 @@ pub struct Listener {
     accepted: mpsc::Receiver<Peer>,
     stop: watch::Sender<bool>,
     task: Option<JoinHandle<io::Result<()>>>,
+    queue: Option<Arc<Queue>>,
 }
 
 impl Listener {
@@ -52,19 +53,62 @@ impl Listener {
 
     /// Stop admission and drain the transports and any admitted counter work.
     pub async fn shutdown(mut self) -> io::Result<()> {
-        self.stop.send_replace(true);
+        self.stop();
         self.task
             .take()
             .expect("listener task")
             .await
             .map_err(io::Error::other)?
     }
+
+    fn stop(&self) {
+        self.stop.send_replace(true);
+        if let Some(queue) = &self.queue {
+            queue.close();
+        }
+    }
 }
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        self.stop.send_replace(true);
+        self.stop();
     }
+}
+
+pub struct OneWayListener {
+    pub listener: Listener,
+    queue: Arc<Queue>,
+}
+
+impl OneWayListener {
+    pub fn pause(&self) {
+        self.queue.pause(true);
+    }
+
+    pub fn resume(&self) {
+        self.queue.pause(false);
+    }
+}
+
+pub async fn listen_one_way<F, Fut>(
+    consume: F,
+    capacity: usize,
+    start_paused: bool,
+) -> io::Result<OneWayListener>
+where
+    F: Fn(String) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    if !(1..=64).contains(&capacity) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "one-way capacity must be 1–64",
+        ));
+    }
+    let queue = Arc::new(Queue::new(capacity, start_paused));
+    let listener = listen_service(session::Service::OneWay(queue.clone())).await?;
+    queue.clone().run(consume);
+    Ok(OneWayListener { listener, queue })
 }
 
 /// Open a fresh socket and correlation scope. Either endpoint can serve local reads.
@@ -100,6 +144,10 @@ async fn listen_service(service: session::Service) -> io::Result<Listener> {
     let address = listener.local_addr()?;
     let (send_peer, accepted) = mpsc::channel(MAX_SESSIONS);
     let (stop, stopping) = watch::channel(false);
+    let queue = match &service {
+        session::Service::OneWay(queue) => Some(queue.clone()),
+        _ => None,
+    };
     let task = tokio::spawn(serve(
         listener,
         address.port(),
@@ -112,6 +160,7 @@ async fn listen_service(service: session::Service) -> io::Result<Listener> {
         accepted,
         stop,
         task: Some(task),
+        queue,
     })
 }
 
@@ -125,6 +174,7 @@ async fn serve(
     let slots = Arc::new(Semaphore::new(MAX_SESSIONS));
     let budget = Arc::new(Semaphore::new(MAX_WORK));
     let counter_service = matches!(&service, session::Service::Counter(_));
+    let passive = !matches!(&service, session::Service::Read(_));
     let mut connections = JoinSet::new();
     let result = loop {
         tokio::select! {
@@ -155,8 +205,8 @@ async fn serve(
                     let (peer, session) = session::Session::new(service, budget);
                     let held_peer = match accepted.try_send(peer) {
                         Ok(()) => None,
-                        // A passive counter service can answer without a caller polling accept.
-                        Err(error) if counter_service => Some(error.into_inner()),
+                        // A passive listener can answer without a caller polling accept.
+                        Err(error) if passive => Some(error.into_inner()),
                         Err(_) => return,
                     };
                     session.run(socket, wire_budget, Some(stopping)).await;
@@ -165,6 +215,9 @@ async fn serve(
             }
         }
     };
+    if let session::Service::OneWay(queue) = &service {
+        queue.close();
+    }
     drop(listener);
     drop(accepted);
     while connections.join_next().await.is_some() {}

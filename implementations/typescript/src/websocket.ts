@@ -6,13 +6,16 @@ import WebSocket, { WebSocketServer, type RawData } from 'ws';
 
 import { serveCounter } from './counter-service.js';
 import type { CounterStore } from './counter-store.js';
-import { decodeMessage, encodeMessage, MAX_BODY_BYTES, SINGLE_POLICY, type BodyRecord } from './poem.js';
+import { decodeMessage, encodeMessage, MAX_BODY_BYTES, ONE_WAY_POLICY, SINGLE_POLICY, type BodyRecord } from './poem.js';
+import { OneWayQueue } from './one-way-queue.js';
 import { invalidRead, readKeyFromBody, readResult } from './read-service.js';
 
 const HOST = '127.0.0.1';
 const PATH = '/poem';
 export const WEBSOCKET_SUBPROTOCOL = 'poem.telex.v1';
 const WEBSOCKET_VERSION = 13;
+const HANDOFF_PREFIX = 'poem.handoff.v1 ';
+const ACK_ID_END = HANDOFF_PREFIX.length + 36;
 const DEADLINE_MS = 3_000;
 const MAX_SESSIONS = 16;
 const MAX_PENDING = 16;
@@ -31,10 +34,17 @@ const wireOptions = {
     perMessageDeflate: false,
 };
 
+type Unknown = { readonly kind: 'unknown'; readonly reason: 'capacity' | 'timeout' | 'transport' };
+
 export type WebSocketReadOutcome =
     | { readonly kind: 'application'; readonly body: readonly BodyRecord[] }
     | { readonly kind: 'protocol-error'; readonly errorId: string }
-    | { readonly kind: 'unknown'; readonly reason: 'capacity' | 'timeout' | 'transport' };
+    | Unknown;
+
+export type WebSocketHandoffOutcome =
+    | { readonly kind: 'handed-off' }
+    | { readonly kind: 'rejected'; readonly reason: 'full' }
+    | Unknown;
 
 export interface WebSocketReadPeer {
     readonly closed: Promise<void>;
@@ -44,6 +54,7 @@ export interface WebSocketReadPeer {
 
 export interface WebSocketPeer extends WebSocketReadPeer {
     incrementCounter(timeoutMs?: number): Promise<WebSocketReadOutcome>;
+    sendOneWay(message: string, timeoutMs?: number): Promise<WebSocketHandoffOutcome>;
 }
 
 export interface WebSocketReadServer {
@@ -51,17 +62,30 @@ export interface WebSocketReadServer {
     close(): Promise<void>;
 }
 
+export interface WebSocketOneWayServer extends WebSocketReadServer {
+    pause(): void;
+    resume(): void;
+}
+
+export interface WebSocketOneWayOptions extends WebSocketReadOptions {
+    readonly capacity?: number;
+    readonly startPaused?: boolean;
+}
+
 export interface WebSocketReadOptions {
     readonly createInteractionId?: () => string;
 }
 
 type Lookup = (key: string) => string | undefined | Promise<string | undefined>;
-type Service = { readonly lookup: Lookup } | { readonly store: CounterStore };
+type Service = { readonly lookup: Lookup } | { readonly store: CounterStore } | { readonly queue: OneWayQueue };
+type Policy = typeof SINGLE_POLICY | typeof ONE_WAY_POLICY;
+type Outcome = WebSocketReadOutcome | WebSocketHandoffOutcome;
 type WorkBudget = { active: number };
 type Pending = {
+    readonly policy: Policy;
     readonly deadline: number;
     timer: ReturnType<typeof setTimeout>;
-    readonly resolve: (outcome: WebSocketReadOutcome) => void;
+    readonly resolve: (outcome: Outcome) => void;
 };
 
 class SessionPeer implements WebSocketPeer {
@@ -86,18 +110,24 @@ class SessionPeer implements WebSocketPeer {
         });
         socket.on('error', () => this.abort());
         socket.on('message', (bytes: RawData, binary: boolean) => this.#onMessage(bytes, binary));
-        socket.on('ping', bytes => this.#send(bytes, true));
+        socket.on('ping', bytes => this.#send(bytes, 'pong'));
     }
 
     readKey(key: string, timeoutMs = DEADLINE_MS): Promise<WebSocketReadOutcome> {
-        return this.#sendSingle({ path: '$.key', kind: 'StringLiteral', value: key }, timeoutMs);
+        return this.#initiate(SINGLE_POLICY, { path: '$.key', kind: 'StringLiteral', value: key }, timeoutMs);
     }
 
     incrementCounter(timeoutMs = DEADLINE_MS): Promise<WebSocketReadOutcome> {
-        return this.#sendSingle({ path: '$.operation', kind: 'StringLiteral', value: 'increment' }, timeoutMs);
+        return this.#initiate(SINGLE_POLICY, { path: '$.operation', kind: 'StringLiteral', value: 'increment' }, timeoutMs);
     }
 
-    async #sendSingle(body: BodyRecord, timeoutMs: number): Promise<WebSocketReadOutcome> {
+    sendOneWay(message: string, timeoutMs = DEADLINE_MS): Promise<WebSocketHandoffOutcome> {
+        return this.#initiate(ONE_WAY_POLICY, { path: '$.message', kind: 'StringLiteral', value: message }, timeoutMs);
+    }
+
+    #initiate(policy: typeof SINGLE_POLICY, body: BodyRecord, timeoutMs: number): Promise<WebSocketReadOutcome>;
+    #initiate(policy: typeof ONE_WAY_POLICY, body: BodyRecord, timeoutMs: number): Promise<WebSocketHandoffOutcome>;
+    async #initiate(policy: Policy, body: BodyRecord, timeoutMs: number): Promise<Outcome> {
         if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) {
             throw new RangeError('Expected a deadline from 1 to 60000 ms');
         }
@@ -119,6 +149,7 @@ class SessionPeer implements WebSocketPeer {
             throw new RangeError('The interaction ID has already been used in this direction on this connection');
         }
         const bytes = Buffer.from(encodeMessage({
+            policy,
             role: 'initiation',
             interactionId: id,
             body: [body],
@@ -130,7 +161,7 @@ class SessionPeer implements WebSocketPeer {
         const deadline = performance.now() + timeoutMs;
         return new Promise(resolve => {
             const timer = setTimeout(() => this.#expire(id), timeoutMs);
-            this.#pending.set(id, { deadline, timer, resolve });
+            this.#pending.set(id, { policy, deadline, timer, resolve });
             this.#send(bytes);
         });
     }
@@ -163,7 +194,7 @@ class SessionPeer implements WebSocketPeer {
         this.#received.clear();
     }
 
-    #settle(id: string, outcome: WebSocketReadOutcome): void {
+    #settle(id: string, outcome: Outcome): void {
         const pending = this.#pending.get(id);
         if (pending !== undefined) {
             this.#pending.delete(id);
@@ -185,7 +216,7 @@ class SessionPeer implements WebSocketPeer {
         }
     }
 
-    #send(bytes: Buffer, pong = false): void {
+    #send(bytes: Buffer, kind: 'binary' | 'text' | 'pong' = 'binary'): void {
         if (!this.#isOpen()) {
             return;
         }
@@ -199,10 +230,10 @@ class SessionPeer implements WebSocketPeer {
             }
         };
         try {
-            if (pong) {
+            if (kind === 'pong') {
                 this.socket.pong(bytes, undefined, sent);
             } else {
-                this.socket.send(bytes, { binary: true }, sent);
+                this.socket.send(bytes, { binary: kind === 'binary' }, sent);
             }
         } catch {
             this.abort();
@@ -210,56 +241,83 @@ class SessionPeer implements WebSocketPeer {
     }
 
     #onMessage(bytes: RawData, binary: boolean): void {
-        if (this.#stopped || !binary || !Buffer.isBuffer(bytes)) {
+        if (this.#stopped || !Buffer.isBuffer(bytes)) {
+            return;
+        }
+        if (!binary) {
+            this.#onHandoffAck(bytes);
             return;
         }
         let message: ReturnType<typeof decodeMessage>;
         try {
-            message = decodeMessage(bytes, SINGLE_POLICY);
+            message = decodeMessage(bytes);
         } catch {
-            // Invalid messages have no effect on valid pending reads and receive no reply.
-            return;
-        }
-        if (message.policy !== SINGLE_POLICY) {
+            // Invalid messages receive no reply and cannot settle an interaction.
             return;
         }
         const { interactionId } = message;
-        if (message.role === 'initiation') {
-            if (!this.#isOpen() || this.#received.has(interactionId)) {
-                return;
+        if (message.policy === ONE_WAY_POLICY) {
+            const [record] = message.body;
+            if ('queue' in this.service && interactionId !== undefined && message.body.length === 1
+                && record?.path === '$.message' && record.kind === 'StringLiteral' && typeof record.value === 'string'
+                && this.#admitId(interactionId)) {
+                const status = this.service.queue.admit(record.value) ? 'accepted' : 'full';
+                this.#send(Buffer.from(HANDOFF_PREFIX + interactionId + ' ' + status), 'text');
             }
-            if (this.#received.size >= MAX_IDS) {
-                void this.close();
-                return;
+        } else if (message.role === 'initiation') {
+            if (!('queue' in this.service) && this.#admitId(message.interactionId) && this.budget.active < MAX_WORK) {
+                void this.#respond(message.interactionId, message.body, this.service);
             }
-            this.#received.add(interactionId);
-            if (this.budget.active < MAX_WORK) {
-                void this.#respond(interactionId, message.body);
-            }
-            return;
-        }
-
-        const pending = this.#pending.get(interactionId);
-        if (pending !== undefined) {
-            if (performance.now() >= pending.deadline) {
-                this.#settle(interactionId, { kind: 'unknown', reason: 'timeout' });
-            } else {
-                this.#settle(interactionId, message.role === 'protocol-error'
-                    ? { kind: 'protocol-error', errorId: message.errorId }
-                    : { kind: 'application', body: message.body });
-            }
+        } else {
+            this.#settleTerminal(message.interactionId, SINGLE_POLICY, message.role === 'protocol-error'
+                ? { kind: 'protocol-error', errorId: message.errorId }
+                : { kind: 'application', body: message.body });
         }
     }
 
-    async #respond(id: string, body: readonly BodyRecord[]): Promise<void> {
+    #admitId(id: string): boolean {
+        if (!this.#isOpen() || this.#received.has(id)) {
+            return false;
+        }
+        if (this.#received.size >= MAX_IDS) {
+            void this.close();
+            return false;
+        }
+        this.#received.add(id);
+        return true;
+    }
+
+    #onHandoffAck(bytes: Buffer): void {
+        if (bytes.length > ACK_ID_END + ' accepted'.length) {
+            return;
+        }
+        const text = bytes.toString('utf8');
+        if (!text.startsWith(HANDOFF_PREFIX)) {
+            return;
+        }
+        const status = text.slice(ACK_ID_END);
+        if (status === ' accepted' || status === ' full') {
+            this.#settleTerminal(text.slice(HANDOFF_PREFIX.length, ACK_ID_END), ONE_WAY_POLICY,
+                status === ' accepted' ? { kind: 'handed-off' } : { kind: 'rejected', reason: 'full' });
+        }
+    }
+
+    #settleTerminal(id: string, policy: Policy, outcome: Outcome): void {
+        const pending = this.#pending.get(id);
+        if (pending?.policy === policy) {
+            this.#settle(id, performance.now() >= pending.deadline ? { kind: 'unknown', reason: 'timeout' } : outcome);
+        }
+    }
+
+    async #respond(id: string, body: readonly BodyRecord[], service: Exclude<Service, { queue: OneWayQueue }>): Promise<void> {
         this.budget.active++;
         try {
             let result: readonly BodyRecord[];
-            if ('lookup' in this.service) {
+            if ('lookup' in service) {
                 const key = readKeyFromBody(body);
-                result = [key === undefined ? invalidRead() : readResult(await this.service.lookup(key))];
+                result = [key === undefined ? invalidRead() : readResult(await service.lookup(key))];
             } else {
-                result = serveCounter(body, this.service.store);
+                result = serveCounter(body, service.store);
             }
             if (this.#isOpen()) {
                 this.#send(Buffer.from(encodeMessage({
@@ -313,6 +371,27 @@ export function listenWebSocketMutationServer(
     options: WebSocketReadOptions = {},
 ): Promise<WebSocketReadServer> {
     return listenWebSocketServer({ store }, onPeer, options);
+}
+
+export async function listenWebSocketOneWayServer(
+    consume: (message: string) => void | Promise<void>,
+    options: WebSocketOneWayOptions = {},
+): Promise<WebSocketOneWayServer> {
+    const capacity = options.capacity ?? 16;
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 64) {
+        throw new RangeError('Expected a one-way queue capacity from 1 to 64');
+    }
+    const queue = new OneWayQueue(consume, capacity, options.startPaused === true, () => true);
+    const server = await listenWebSocketServer({ queue }, () => {}, options);
+    return {
+        port: server.port,
+        pause: () => queue.pause(),
+        resume: () => queue.resume(),
+        close() {
+            queue.close();
+            return server.close();
+        },
+    };
 }
 
 async function listenWebSocketServer(
