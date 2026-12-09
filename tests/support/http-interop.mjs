@@ -249,6 +249,8 @@ export async function relay(t, targetPort, { requestBody, requestType, replyBody
             );
             await afterReply?.(exchange);
             if (dropReply) {
+                assert.ok(!outgoing.destroyed && outgoing.socket?.writable,
+                    'initiator remained connected until the relay dropped the reply');
                 outgoing.destroy();
                 return;
             }

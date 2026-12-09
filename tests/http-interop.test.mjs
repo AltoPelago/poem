@@ -157,12 +157,20 @@ for (const initiator of ['TypeScript', 'Rust']) {
                     const peer = await listenPeer(t, responder, 'one-way', 1);
                     const { handoff } = client();
                     assertReply(await post(peer.port, vectors.invalidUtf8), 400);
+                    const full = await relay(t, peer.port);
+                    const checkFull = async () => {
+                        assert.deepEqual(peer.jobs, [], 'paused worker has not run');
+                        assert.deepEqual(await handoff(full.port, 'full'), http(503));
+                        assert.equal(full.exchanges.length, 1);
+                        assertReply(full.exchanges[0].reply, 503);
+                    };
                     if (dropReply) {
                         const via = await relay(t, peer.port, {
                             dropReply,
-                            afterReply(exchange) {
+                            async afterReply(exchange) {
                                 assert.deepEqual(exchange.request, vectors.oneWay);
                                 assertReply(exchange.reply, 204);
+                                await checkFull();
                             },
                         });
                         assert.deepEqual(await handoff(via.port, 'café'), unknown('transport'));
@@ -171,12 +179,8 @@ for (const initiator of ['TypeScript', 'Rust']) {
                         assert.equal(via.connections, 1);
                     } else {
                         assert.deepEqual(await handoff(peer.port, 'café'), handedOff);
+                        await checkFull();
                     }
-                    assert.deepEqual(peer.jobs, [], 'paused worker has not run');
-                    const full = await relay(t, peer.port);
-                    assert.deepEqual(await handoff(full.port, 'full'), http(503));
-                    assert.equal(full.exchanges.length, 1);
-                    assertReply(full.exchanges[0].reply, 503);
                     await full.stop();
                     peer.resume();
                     await peer.waitForJob('café');
