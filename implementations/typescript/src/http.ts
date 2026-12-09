@@ -14,12 +14,12 @@ import {
     type Rejection,
 } from './poem.js';
 import { OneWayQueue } from './one-way-queue.js';
+import { serveRead } from './read-service.js';
 
 const HOST = '127.0.0.1';
 const PATH = '/poem';
 export const MEDIA_TYPE = 'application/vnd.aeon.poem-experiment+telex';
 const DEADLINE_MS = 3_000;
-const READ_KEY = /^[a-z][a-z0-9-]{0,63}$/u;
 const INVALID_METADATA = 'poem.message.invalid-metadata';
 
 interface ReadServerOptions {
@@ -322,18 +322,6 @@ function acceptOneWay(body: readonly BodyRecord[], queue: OneWayQueue, response:
         return;
     }
     response.writeHead(204, { 'cache-control': 'no-store', connection: 'close' }).end();
-}
-
-function serveRead(body: readonly BodyRecord[], lookup: (key: string) => string | undefined): BodyRecord {
-    const [key] = body;
-    if (body.length !== 1 || key?.path !== '$.key' || key.kind !== 'StringLiteral'
-        || typeof key.value !== 'string' || !READ_KEY.test(key.value)) {
-        return { path: '$.error', kind: 'StringLiteral', value: 'invalid-read' };
-    }
-    const value = lookup(key.value);
-    return value === undefined
-        ? { path: '$.error', kind: 'StringLiteral', value: 'not-found' }
-        : { path: '$.value', kind: 'StringLiteral', value };
 }
 
 function serveCounter(body: readonly BodyRecord[], store: CounterStore): readonly BodyRecord[] {

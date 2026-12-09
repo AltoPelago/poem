@@ -4,6 +4,8 @@ The experimental TypeScript and Rust implementations support single-response rea
 
 The gate record includes the verified revisions, reproduction commands, and recommended next transport. [HTTP interoperability gate](docs/http-gate.md)
 
+The TypeScript WebSocket proof exercises overlapping reads initiated by either peer on one connection. [WebSocket read proof](docs/typescript-websocket.md)
+
 ## Run the TypeScript proof
 
 From the repository root, install the locked dependencies, build and run the tests.

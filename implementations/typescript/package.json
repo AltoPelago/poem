@@ -5,13 +5,15 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test dist/http.test.js dist/one-way.test.js dist/mutation.test.js dist/vectors.test.js"
+    "test": "npm run build && node --test dist/http.test.js dist/one-way.test.js dist/mutation.test.js dist/vectors.test.js dist/websocket.test.js"
   },
   "dependencies": {
-    "@altopelago/aeon-aes": "0.18.2"
+    "@altopelago/aeon-aes": "0.18.2",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "24.12.2",
+    "@types/ws": "8.18.2",
     "typescript": "7.0.2"
   }
 }
