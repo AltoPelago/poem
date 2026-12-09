@@ -81,7 +81,7 @@ An HTTP response body carries one canonical Telex terminal. Appending a duplicat
 - `readKey(port, "counter")` on the mutation listener reads the currently committed counter as a decimal string at `$.value`. Invalid operation bodies give an application error. Storage failures surface as HTTP `500` when a response is possible.
 - Losing the terminal after commit leaves the initiator with an unknown outcome. The client sends one request and performs no automatic retry. A new read can observe the persisted counter. The test drops the connection before writing the terminal, then opens a new connection and listener to verify exactly one increment.
 
-The caller owns the store connection and closes it after the listener drains.
+In TypeScript, the caller owns the store connection and closes it after the listener drains. Rust's `listen_mutation_server` takes ownership of the store and releases it after admitted work drains.
 
 ```js
 import { CounterStore } from './implementations/typescript/dist/counter-store.js';

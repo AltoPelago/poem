@@ -1,5 +1,6 @@
 mod support;
 
+use std::future::Future;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -21,7 +22,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot},
     task::JoinHandle,
-    time::timeout,
+    time::{Instant, advance, timeout},
 };
 
 const READ: &str = include_str!("../../../vectors/http/read-request.telex");
@@ -293,6 +294,119 @@ async fn client_timeout_and_malformed_handoff_never_report_success() {
             Ok(OneWayOutcome::Unknown(expected))
         );
         peer.await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn client_settles_complete_terminals_only_before_the_deadline() {
+    with_manual_clock(async {
+        let tick = Duration::from_millis(1);
+        for elapsed in [
+            DEFAULT_DEADLINE - tick,
+            DEFAULT_DEADLINE,
+            DEFAULT_DEADLINE + tick,
+        ] {
+            let (listener, port) = test_listener().await;
+            let started = Instant::now();
+            let client = tokio::spawn(read_key(port, "welcome", DEFAULT_DEADLINE));
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let id = initiation_id(&receive_request(&mut peer).await);
+            let terminal = TERMINAL.replace(FIXTURE_ID, &id);
+            let (prefix, last) = terminal.split_at(terminal.len() - 1);
+            peer.write_all(wire_200(prefix, terminal.len(), "").as_bytes())
+                .await
+                .unwrap();
+            assert!(!client.is_finished(), "one terminal byte is still missing");
+
+            advance(elapsed).await;
+            assert_eq!(Instant::now() - started, elapsed);
+            let write = peer.write_all(last.as_bytes()).await;
+            let result = client.await.unwrap().unwrap();
+            if elapsed < DEFAULT_DEADLINE {
+                write.unwrap();
+                let ReadOutcome::Application(body) = result else {
+                    panic!("expected application terminal before the cutoff, got {result:?}");
+                };
+                assert_eq!(body[0].get("value"), Some("café"));
+            } else {
+                assert_eq!(result, ReadOutcome::Unknown(Unknown::Timeout));
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn listener_dispatches_or_discloses_only_before_the_deadline() {
+    with_manual_clock(async {
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let observed = lookups.clone();
+        let server = listen_read_server(
+            move |_| {
+                observed.fetch_add(1, Ordering::SeqCst);
+                Some("café".into())
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        let tick = Duration::from_millis(1);
+        for (body, expected) in [(READ, TERMINAL), (EXTRA, ERROR)] {
+            let baseline = lookups.load(Ordering::SeqCst);
+            for elapsed in [DEFAULT_DEADLINE - tick, DEFAULT_DEADLINE, DEFAULT_DEADLINE + tick] {
+                let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+                let started = Instant::now();
+                // The interim reply confirms the body is being read with the admission clock running.
+                let head = format!(
+                    "POST /poem HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {MEDIA_TYPE}\r\nContent-Length: {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(head.as_bytes()).await.unwrap();
+                let mut interim = [0; b"HTTP/1.1 100 Continue\r\n\r\n".len()];
+                stream.read_exact(&mut interim).await.unwrap();
+                assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
+                let (prefix, last) = body.split_at(body.len() - 1);
+                stream.write_all(prefix.as_bytes()).await.unwrap();
+
+                advance(elapsed).await;
+                assert_eq!(Instant::now() - started, elapsed);
+                let write = stream.write_all(last.as_bytes()).await;
+                let mut reply = Vec::new();
+                let read = stream.read_to_end(&mut reply).await;
+                if elapsed < DEFAULT_DEADLINE {
+                    write.unwrap();
+                    read.unwrap();
+                    assert!(reply.starts_with(b"HTTP/1.1 200 "));
+                    assert!(reply.ends_with(expected.as_bytes()));
+                } else {
+                    if let Err(error) = read {
+                        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+                    }
+                    if !reply.is_empty() {
+                        assert!(reply.starts_with(b"HTTP/1.1 408 "));
+                        assert!(reply.ends_with(b"\r\n\r\n"));
+                    }
+                }
+                assert_eq!(lookups.load(Ordering::SeqCst), baseline + usize::from(body == READ));
+            }
+        }
+        server.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+async fn with_manual_clock(test: impl Future<Output = ()>) {
+    // A live blocking task suppresses auto-advance while loopback I/O is pending.
+    // Its wall-time limit also bounds the test while Tokio time is paused.
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let mut watchdog =
+        tokio::task::spawn_blocking(move || finished.recv_timeout(Duration::from_secs(5)));
+    tokio::select! {
+        _ = test => {
+            drop(finish);
+            watchdog.await.unwrap().unwrap_err();
+        }
+        _ = &mut watchdog => panic!("controlled-clock loopback test did not finish"),
     }
 }
 
