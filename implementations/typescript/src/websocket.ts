@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer, type RawData } from 'ws';
 
+import { serveCounter } from './counter-service.js';
+import type { CounterStore } from './counter-store.js';
 import { decodeMessage, encodeMessage, MAX_BODY_BYTES, SINGLE_POLICY, type BodyRecord } from './poem.js';
 import { invalidRead, readKeyFromBody, readResult } from './read-service.js';
 
@@ -14,7 +16,7 @@ const WEBSOCKET_VERSION = 13;
 const DEADLINE_MS = 3_000;
 const MAX_SESSIONS = 16;
 const MAX_PENDING = 16;
-const MAX_LOOKUPS = 16;
+const MAX_WORK = 16;
 const MAX_IDS = 256;
 const MAX_OUTBOUND_BYTES = 65_536;
 const MAX_FRAME_HEADER_BYTES = 14;
@@ -40,6 +42,10 @@ export interface WebSocketReadPeer {
     close(): Promise<void>;
 }
 
+export interface WebSocketPeer extends WebSocketReadPeer {
+    incrementCounter(timeoutMs?: number): Promise<WebSocketReadOutcome>;
+}
+
 export interface WebSocketReadServer {
     readonly port: number;
     close(): Promise<void>;
@@ -50,14 +56,15 @@ export interface WebSocketReadOptions {
 }
 
 type Lookup = (key: string) => string | undefined | Promise<string | undefined>;
-type LookupBudget = { active: number };
+type Service = { readonly lookup: Lookup } | { readonly store: CounterStore };
+type WorkBudget = { active: number };
 type Pending = {
     readonly deadline: number;
     timer: ReturnType<typeof setTimeout>;
     readonly resolve: (outcome: WebSocketReadOutcome) => void;
 };
 
-class ReadPeer implements WebSocketReadPeer {
+class SessionPeer implements WebSocketPeer {
     readonly closed: Promise<void>;
     // Each peer instance belongs to one socket. The two ID sets track opposite initiator directions.
     readonly #issued = new Set<string>();
@@ -67,8 +74,8 @@ class ReadPeer implements WebSocketReadPeer {
 
     constructor(
         private readonly socket: WebSocket,
-        private readonly lookup: Lookup,
-        private readonly budget: LookupBudget,
+        private readonly service: Service,
+        private readonly budget: WorkBudget,
         private readonly createInteractionId: () => string,
     ) {
         this.closed = new Promise(resolve => {
@@ -82,7 +89,15 @@ class ReadPeer implements WebSocketReadPeer {
         socket.on('ping', bytes => this.#send(bytes, true));
     }
 
-    async readKey(key: string, timeoutMs = DEADLINE_MS): Promise<WebSocketReadOutcome> {
+    readKey(key: string, timeoutMs = DEADLINE_MS): Promise<WebSocketReadOutcome> {
+        return this.#sendSingle({ path: '$.key', kind: 'StringLiteral', value: key }, timeoutMs);
+    }
+
+    incrementCounter(timeoutMs = DEADLINE_MS): Promise<WebSocketReadOutcome> {
+        return this.#sendSingle({ path: '$.operation', kind: 'StringLiteral', value: 'increment' }, timeoutMs);
+    }
+
+    async #sendSingle(body: BodyRecord, timeoutMs: number): Promise<WebSocketReadOutcome> {
         if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) {
             throw new RangeError('Expected a deadline from 1 to 60000 ms');
         }
@@ -106,7 +121,7 @@ class ReadPeer implements WebSocketReadPeer {
         const bytes = Buffer.from(encodeMessage({
             role: 'initiation',
             interactionId: id,
-            body: [{ path: '$.key', kind: 'StringLiteral', value: key }],
+            body: [body],
         }));
         if (!this.#isOpen()) {
             return { kind: 'unknown', reason: 'transport' };
@@ -218,7 +233,7 @@ class ReadPeer implements WebSocketReadPeer {
                 return;
             }
             this.#received.add(interactionId);
-            if (this.budget.active < MAX_LOOKUPS) {
+            if (this.budget.active < MAX_WORK) {
                 void this.#respond(interactionId, message.body);
             }
             return;
@@ -239,13 +254,18 @@ class ReadPeer implements WebSocketReadPeer {
     async #respond(id: string, body: readonly BodyRecord[]): Promise<void> {
         this.budget.active++;
         try {
-            const key = readKeyFromBody(body);
-            const result = key === undefined ? invalidRead() : readResult(await this.lookup(key));
+            let result: readonly BodyRecord[];
+            if ('lookup' in this.service) {
+                const key = readKeyFromBody(body);
+                result = [key === undefined ? invalidRead() : readResult(await this.service.lookup(key))];
+            } else {
+                result = serveCounter(body, this.service.store);
+            }
             if (this.#isOpen()) {
                 this.#send(Buffer.from(encodeMessage({
                     role: 'application-response',
                     interactionId: id,
-                    body: [result],
+                    body: result,
                 })));
             }
         } catch {
@@ -256,18 +276,20 @@ class ReadPeer implements WebSocketReadPeer {
     }
 }
 
-export async function connectWebSocketReadPeer(
+export { connectWebSocketPeer as connectWebSocketReadPeer };
+
+export async function connectWebSocketPeer(
     port: number,
     lookup: Lookup,
     options: WebSocketReadOptions = {},
-): Promise<WebSocketReadPeer> {
+): Promise<WebSocketPeer> {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
         throw new RangeError('Expected a valid loopback port');
     }
     const createId = options.createInteractionId ?? randomUUID;
     const socket = new WebSocket('ws://' + HOST + ':' + port + PATH, WEBSOCKET_SUBPROTOCOL,
         { ...wireOptions, followRedirects: false, handshakeTimeout: DEADLINE_MS, protocolVersion: WEBSOCKET_VERSION });
-    const peer = new ReadPeer(socket, lookup, { active: 0 }, createId);
+    const peer = new SessionPeer(socket, { lookup }, { active: 0 }, createId);
     socket.once('upgrade', response => {
         if (response.httpVersion !== '1.1') {
             peer.abort();
@@ -277,10 +299,26 @@ export async function connectWebSocketReadPeer(
     return peer;
 }
 
-export async function listenWebSocketReadServer(
+export function listenWebSocketReadServer(
     lookup: Lookup,
     onPeer: (peer: WebSocketReadPeer) => void | Promise<void>,
     options: WebSocketReadOptions = {},
+): Promise<WebSocketReadServer> {
+    return listenWebSocketServer({ lookup }, onPeer, options);
+}
+
+export function listenWebSocketMutationServer(
+    store: CounterStore,
+    onPeer: (peer: WebSocketPeer) => void | Promise<void> = () => {},
+    options: WebSocketReadOptions = {},
+): Promise<WebSocketReadServer> {
+    return listenWebSocketServer({ store }, onPeer, options);
+}
+
+async function listenWebSocketServer(
+    service: Service,
+    onPeer: (peer: WebSocketPeer) => void | Promise<void>,
+    options: WebSocketReadOptions,
 ): Promise<WebSocketReadServer> {
     const http = createServer({
         maxHeaderSize: 4_096,
@@ -290,7 +328,7 @@ export async function listenWebSocketReadServer(
     }, (_request, response) => response.writeHead(404, { connection: 'close' }).end());
     http.maxConnections = MAX_SESSIONS;
     const server = new WebSocketServer({ ...wireOptions, noServer: true, clientTracking: false });
-    const peers = new Set<ReadPeer>();
+    const peers = new Set<SessionPeer>();
     const budget = { active: 0 };
     const createId = options.createInteractionId ?? randomUUID;
     let notifying = 0;
@@ -320,7 +358,7 @@ export async function listenWebSocketReadServer(
             return;
         }
         server.handleUpgrade(request, socket, head, upgraded => {
-            const peer = new ReadPeer(upgraded, lookup, budget, createId);
+            const peer = new SessionPeer(upgraded, service, budget, createId);
             peers.add(peer);
             void peer.closed.then(() => peers.delete(peer));
             notifying++;

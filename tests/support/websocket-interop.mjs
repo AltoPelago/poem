@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import {
-    connectWebSocketReadPeer, listenWebSocketReadServer, WEBSOCKET_SUBPROTOCOL,
+    connectWebSocketPeer, listenWebSocketMutationServer, listenWebSocketReadServer, WEBSOCKET_SUBPROTOCOL,
 } from '../../implementations/typescript/dist/websocket.js';
 
 const require = createRequire(new URL('../../implementations/typescript/package.json', import.meta.url));
@@ -65,16 +65,38 @@ class Observations {
     }
 }
 
-export async function openEndpoint(t, language, port) {
+export function openEndpoint(t, language, port) {
+    return open(t, language, { port });
+}
+
+export function openCounterEndpoint(t, language, counterPath) {
+    return open(t, language, { counterPath });
+}
+
+async function open(t, language, { port, counterPath }) {
     const events = new Observations();
     const binding = language === 'Rust'
-        ? startRust(t, port, events)
-        : await startTypeScript(t, port, events);
+        ? startRust(t, port, counterPath, events)
+        : await startTypeScript(t, port, counterPath, events);
     let nextTag = 1;
     const event = (kind, fields) => events.wait(
         entry => entry.event === kind && Object.entries(fields).every(([key, value]) => entry[key] === value),
         kind + ' ' + JSON.stringify(fields),
     );
+    function request(message) {
+        const tag = nextTag++;
+        binding.command({ ...message, tag });
+        return {
+            get settled() {
+                return events.entries.some(entry => entry.tag === tag);
+            },
+            async result() {
+                const reply = await events.wait(entry => entry.tag === tag, 'interaction outcome ' + tag);
+                assert.equal(reply.event, 'outcome', reply.error);
+                return reply.outcome;
+            },
+        };
+    }
     const result = {
         port: port === undefined ? (await event('ready', {})).port : undefined,
         accepted: peer => event('peer', { peer }),
@@ -82,20 +104,8 @@ export async function openEndpoint(t, language, port) {
         lookup: key => event('lookup', { key }),
         lookups: () => events.entries.filter(entry => entry.event === 'lookup').map(entry => entry.key),
         connections: () => events.entries.filter(entry => entry.event === 'peer').map(entry => entry.peer),
-        read(peer, key, id) {
-            const tag = nextTag++;
-            binding.command({ command: 'read', peer, tag, key, id });
-            return {
-                get settled() {
-                    return events.entries.some(entry => entry.tag === tag);
-                },
-                async result() {
-                    const reply = await events.wait(entry => entry.tag === tag, 'read outcome ' + tag);
-                    assert.equal(reply.event, 'outcome', reply.error);
-                    return reply.outcome;
-                },
-            };
-        },
+        read: (peer, key, id) => request({ command: 'read', peer, key, id }),
+        increment: (peer, id) => request({ command: 'increment', peer, id }),
         release(key, value) {
             binding.command({ command: 'release', key, value: value ?? null });
             return event('released', { key });
@@ -114,7 +124,7 @@ export async function openEndpoint(t, language, port) {
     return result;
 }
 
-async function startTypeScript(t, port, events) {
+async function startTypeScript(t, port, counterPath, events) {
     const releases = new Map();
     async function lookup(key) {
         assert.equal(releases.has(key), false, 'duplicate lookup for ' + key);
@@ -146,12 +156,29 @@ async function startTypeScript(t, port, events) {
     };
     let stop;
     let connecting;
-    if (port === undefined) {
+    if (counterPath !== undefined) {
+        const { CounterStore } = await import('../../implementations/typescript/dist/counter-store.js');
+        const store = new CounterStore(counterPath);
+        try {
+            const server = await listenWebSocketMutationServer(store, attach, options);
+            events.push({ event: 'ready', port: server.port });
+            stop = async () => {
+                try {
+                    await server.close();
+                } finally {
+                    store.close();
+                }
+            };
+        } catch (error) {
+            store.close();
+            throw error;
+        }
+    } else if (port === undefined) {
         const server = await listenWebSocketReadServer(lookup, attach, options);
         events.push({ event: 'ready', port: server.port });
         stop = () => server.close();
     } else {
-        attach(await connectWebSocketReadPeer(port, lookup, options));
+        attach(await connectWebSocketPeer(port, lookup, options));
         stop = async () => {
             await connecting;
             await Promise.all([...peers.values()].map(peer => peer.close()));
@@ -177,7 +204,7 @@ async function startTypeScript(t, port, events) {
             }
             if (command.command === 'reconnect') {
                 assert.ok(port !== undefined && peers.size === 0 && connecting === undefined, 'expected a closed connector');
-                connecting = connectWebSocketReadPeer(port, lookup, options)
+                connecting = connectWebSocketPeer(port, lookup, options)
                     .then(attach, error => events.fail(error))
                     .finally(() => { connecting = undefined; });
                 return;
@@ -190,9 +217,11 @@ async function startTypeScript(t, port, events) {
             }
             nextId = command.id;
             const { tag } = command;
-            const reading = peer.readKey(command.key, 5_000);
+            const result = command.command === 'increment'
+                ? peer.incrementCounter(5_000)
+                : peer.readKey(command.key, 5_000);
             nextId = undefined;
-            void reading.then(
+            void result.then(
                 outcome => events.push({ event: 'outcome', tag, outcome }),
                 error => events.push({ event: 'input-error', tag, error: String(error) }),
             );
@@ -200,8 +229,9 @@ async function startTypeScript(t, port, events) {
     };
 }
 
-function startRust(t, port, events) {
-    const args = port === undefined ? ['listen'] : ['connect', String(port)];
+function startRust(t, port, counterPath, events) {
+    const args = counterPath !== undefined ? ['counter', counterPath]
+        : port === undefined ? ['listen'] : ['connect', String(port)];
     const child = spawn(rust, args, { stdio: ['pipe', 'pipe', 'inherit'] });
     let stopping;
     const finished = once(child, 'close');
@@ -306,6 +336,8 @@ export async function rawListener(t, onInput) {
         maxPayload: 16_384,
         perMessageDeflate: false,
     });
+    let connections = 0;
+    server.on('connection', () => { connections++; });
     const accepted = once(server, 'connection').then(([socket]) => {
         const wire = observeWire(t, socket);
         assert.equal(socket.protocol, WEBSOCKET_SUBPROTOCOL);
@@ -324,7 +356,12 @@ export async function rawListener(t, onInput) {
     t.after(stop);
     http.listen(0, HOST);
     await within(once(http, 'listening'), 'raw listener readiness');
-    return { port: http.address().port, accepted: () => within(accepted, 'raw listener accept'), stop };
+    return {
+        port: http.address().port,
+        accepted: () => within(accepted, 'raw listener accept'),
+        connections: () => connections,
+        stop,
+    };
 }
 
 function observeWire(t, socket) {
@@ -335,6 +372,7 @@ function observeWire(t, socket) {
     socket.on('close', () => events.fail(new Error('raw WebSocket closed')));
     t.after(() => socket.terminate());
     return {
+        messages: () => events.entries.length,
         async receive() {
             const index = next++;
             const message = await events.wait(entry => entry.index === index, 'raw message ' + index);

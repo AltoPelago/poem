@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { serveCounter } from './counter-service.js';
 import type { CounterStore } from './counter-store.js';
 import {
     decodeMessage,
@@ -322,22 +323,6 @@ function acceptOneWay(body: readonly BodyRecord[], queue: OneWayQueue, response:
         return;
     }
     response.writeHead(204, { 'cache-control': 'no-store', connection: 'close' }).end();
-}
-
-function serveCounter(body: readonly BodyRecord[], store: CounterStore): readonly BodyRecord[] {
-    const [operation] = body;
-    if (operation?.path === '$.key') {
-        return [serveRead(body, key => key === 'counter' ? store.read().toString() : undefined)];
-    }
-    if (body.length !== 1 || operation?.path !== '$.operation' || operation.kind !== 'StringLiteral'
-        || operation.value !== 'increment') {
-        return [{ path: '$.error', kind: 'StringLiteral', value: 'invalid-mutation' }];
-    }
-    const revision = store.increment();
-    return [
-        { path: '$.status', kind: 'StringLiteral', value: 'committed' },
-        { path: '$.revision', kind: 'NumberLiteral', value: revision.toString() },
-    ];
 }
 
 function hasRepresentation(message: IncomingMessage): boolean {

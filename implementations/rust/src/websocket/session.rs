@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     future::{Future, pending},
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -21,7 +21,10 @@ use tokio_tungstenite::{
 use uuid::Uuid;
 
 use crate::{
-    Message, Policy, Rejection, body_record, decode_for_policy, encode_message,
+    Message, Policy, Rejection, body_record,
+    counter::CounterStore,
+    counter_service::serve_counter,
+    decode_for_policy, encode_message,
     read_service::{invalid_read, read_key, read_result},
 };
 
@@ -33,15 +36,26 @@ const MAX_HISTORY: usize = 256;
 const MAX_QUEUED: usize = 3;
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
-pub(super) type Lookup =
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync;
+type Lookup = dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync;
 
-pub(super) fn lookup<F, Fut>(f: F) -> Arc<Lookup>
-where
-    F: Fn(String) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Option<String>> + Send + 'static,
-{
-    Arc::new(move |key| Box::pin(f(key)))
+#[derive(Clone)]
+pub(super) enum Service {
+    Read(Arc<Lookup>),
+    Counter(Arc<Mutex<CounterStore>>),
+}
+
+impl Service {
+    pub(super) fn read<F, Fut>(f: F) -> Self
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Option<String>> + Send + 'static,
+    {
+        Self::Read(Arc::new(move |key| Box::pin(f(key))))
+    }
+
+    pub(super) fn counter(store: CounterStore) -> Self {
+        Self::Counter(Arc::new(Mutex::new(store)))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -87,6 +101,34 @@ impl Peer {
         duration: Duration,
         id: Uuid,
     ) -> Result<ReadOutcome, ReadInputError> {
+        self.send_single("$.key", key, duration, id).await
+    }
+
+    pub async fn increment_counter(
+        &self,
+        duration: Duration,
+    ) -> Result<ReadOutcome, ReadInputError> {
+        self.increment_counter_with_id(duration, Uuid::new_v4())
+            .await
+    }
+
+    /// Supply a UUIDv4 explicitly when exercising mutation correlation with fixed IDs.
+    pub async fn increment_counter_with_id(
+        &self,
+        duration: Duration,
+        id: Uuid,
+    ) -> Result<ReadOutcome, ReadInputError> {
+        self.send_single("$.operation", "increment", duration, id)
+            .await
+    }
+
+    async fn send_single(
+        &self,
+        path: &str,
+        value: &str,
+        duration: Duration,
+        id: Uuid,
+    ) -> Result<ReadOutcome, ReadInputError> {
         if !(Duration::from_millis(1)..=Duration::from_secs(60)).contains(&duration) {
             return Err(ReadInputError::InvalidDeadline);
         }
@@ -102,13 +144,13 @@ impl Peer {
                 return Ok(ReadOutcome::Unknown(Unknown::Transport));
             }
         };
-        if key.len() > 4090 {
+        if value.len() > 4090 {
             return Err(ReadInputError::Representation(Rejection::Representation));
         }
         let id = id.to_string();
         let message = encode_message(Message::SingleInitiation {
             interaction_id: id.clone(),
-            body: vec![body_record("$.key", "StringLiteral", key.into())],
+            body: vec![body_record(path, "StringLiteral", value.into())],
         })
         .map_err(ReadInputError::Representation)?;
         let (reply, outcome) = oneshot::channel();
@@ -125,7 +167,7 @@ impl Peer {
             .unwrap_or(Ok(ReadOutcome::Unknown(Unknown::Transport)))
     }
 
-    /// End this peer's reads and wait for the bounded transport close.
+    /// End this peer's interactions and wait for the bounded transport close.
     pub async fn close(&self) {
         self.stop.send_replace(true);
         self.closed().await;
@@ -162,15 +204,15 @@ impl Pending {
     }
 }
 
-type CompletedLookup = (String, TelexRecord, OwnedSemaphorePermit);
+type CompletedWork = (String, Option<Vec<TelexRecord>>, OwnedSemaphorePermit);
 
 pub(super) struct Session {
-    lookup: Arc<Lookup>,
+    service: Service,
     budget: Arc<Semaphore>,
     issued: HashSet<String>,
     received: HashSet<String>,
     pending: HashMap<String, Pending>,
-    lookups: FuturesUnordered<JoinHandle<CompletedLookup>>,
+    work: FuturesUnordered<JoinHandle<CompletedWork>>,
     commands: mpsc::Receiver<Read>,
     stop: watch::Receiver<bool>,
     closed: watch::Sender<()>,
@@ -179,7 +221,7 @@ pub(super) struct Session {
 enum Event {
     Command(Option<Read>),
     Frame(Option<Result<Frame, CarrierError>>),
-    Lookup(Result<CompletedLookup, JoinError>),
+    Work(Result<CompletedWork, JoinError>),
     Expired,
 }
 
@@ -191,7 +233,7 @@ enum End {
 }
 
 impl Session {
-    pub(super) fn new(lookup: Arc<Lookup>, budget: Arc<Semaphore>) -> (Peer, Self) {
+    pub(super) fn new(service: Service, budget: Arc<Semaphore>) -> (Peer, Self) {
         let (send, commands) = mpsc::channel(MAX_PENDING);
         let (stop, stopping) = watch::channel(false);
         let (closed, notice) = watch::channel(());
@@ -202,12 +244,12 @@ impl Session {
                 closed: notice,
             },
             Self {
-                lookup,
+                service,
                 budget,
                 issued: HashSet::new(),
                 received: HashSet::new(),
                 pending: HashMap::new(),
-                lookups: FuturesUnordered::new(),
+                work: FuturesUnordered::new(),
                 commands,
                 stop: stopping,
                 closed,
@@ -252,7 +294,7 @@ impl Session {
                                 }
                                 Event::Frame(frame)
                             },
-                            Some(done) = self.lookups.next() => Event::Lookup(done),
+                            Some(done) = self.work.next() => Event::Work(done),
                             _ = wake_at(next_deadline) => Event::Expired,
                         }
                     } => event,
@@ -269,16 +311,16 @@ impl Session {
             }
         };
 
-        // Drop waiters before the close exchange. Admitted lookups can still finish on
+        // Drop waiters before the close exchange. Admitted application work can still finish on
         // this connection's detached tasks, retaining the listener's work permits.
         let Self {
             closed,
             pending,
             commands,
-            lookups,
+            work,
             ..
         } = self;
-        drop((pending, commands, lookups));
+        drop((pending, commands, work));
         let _closed = closed;
         drop(queue);
         drop(outgoing);
@@ -310,8 +352,8 @@ impl Session {
             Event::Frame(Some(Ok(Frame::Close(_)))) => Some(End::RemoteClose),
             Event::Frame(Some(Ok(Frame::Binary(bytes)))) => self.receive(&bytes, queue),
             Event::Frame(Some(Ok(_))) => None,
-            Event::Frame(_) | Event::Lookup(Err(_)) => Some(End::Transport),
-            Event::Lookup(Ok((id, record, _permit))) => respond(queue, id, record),
+            Event::Frame(_) | Event::Work(Err(_) | Ok((_, None, _))) => Some(End::Transport),
+            Event::Work(Ok((id, Some(body), _permit))) => respond(queue, id, body),
             Event::Expired => {
                 let now = Instant::now();
                 for (_, request) in self
@@ -364,7 +406,7 @@ impl Session {
             Ok(Message::SingleInitiation {
                 interaction_id,
                 body,
-            }) => self.start_lookup(interaction_id, &body, queue),
+            }) => self.start_work(interaction_id, body, queue),
             _ => None,
         }
     }
@@ -375,10 +417,10 @@ impl Session {
         }
     }
 
-    fn start_lookup(
+    fn start_work(
         &mut self,
         id: String,
-        body: &[TelexRecord],
+        body: Vec<TelexRecord>,
         queue: &mpsc::Sender<Frame>,
     ) -> Option<End> {
         if self.received.contains(&id) {
@@ -392,14 +434,28 @@ impl Session {
         let Ok(permit) = self.budget.clone().try_acquire_owned() else {
             return None;
         };
-        let Some(key) = read_key(body) else {
-            return respond(queue, id, invalid_read());
-        };
-        let (lookup, key) = (self.lookup.clone(), key.to_owned());
-        self.lookups.push(tokio::spawn(async move {
-            let result = read_result(lookup(key).await);
-            (id, result, permit)
-        }));
+        match &self.service {
+            Service::Read(lookup) => {
+                let Some(key) = read_key(&body) else {
+                    return respond(queue, id, vec![invalid_read()]);
+                };
+                let (lookup, key) = (lookup.clone(), key.to_owned());
+                self.work.push(tokio::spawn(async move {
+                    let body = vec![read_result(lookup(key).await)];
+                    (id, Some(body), permit)
+                }));
+            }
+            Service::Counter(store) => {
+                let store = store.clone();
+                self.work.push(tokio::task::spawn_blocking(move || {
+                    let result = store
+                        .lock()
+                        .ok()
+                        .and_then(|mut store| serve_counter(&body, &mut store));
+                    (id, result, permit)
+                }));
+            }
+        }
         None
     }
 }
@@ -408,10 +464,10 @@ fn binary(message: String) -> Frame {
     Frame::Binary(message.into_bytes().into())
 }
 
-fn respond(queue: &mpsc::Sender<Frame>, id: String, record: TelexRecord) -> Option<End> {
+fn respond(queue: &mpsc::Sender<Frame>, id: String, body: Vec<TelexRecord>) -> Option<End> {
     let response = encode_message(Message::ApplicationResponse {
         interaction_id: id,
-        body: vec![record],
+        body,
     });
     let Ok(message) = response else {
         return Some(End::Transport);

@@ -6,6 +6,8 @@ The gate record includes the verified revisions, reproduction commands, and reco
 
 The WebSocket read matrix exercises overlapping reads initiated by either peer on a single connection, with mixed-language pairings and same-language controls. [WebSocket interoperability tests](docs/websocket-interop.md) · [TypeScript binding](docs/typescript-websocket.md) · [Rust binding](docs/rust-websocket.md)
 
+The WebSocket mutation matrix checks durable counter revisions and an unknown sender outcome when the reply is lost after commit. [WebSocket mutation proof](docs/websocket-mutation.md)
+
 ## Run the TypeScript proof
 
 From the repository root, install the locked dependencies, build and run the tests.
