@@ -2,6 +2,8 @@
 
 The experimental TypeScript and Rust implementations support single-response reads and mutations and one-way queue handoff over HTTP/1.1. Both use pinned AEON AES providers and run the shared wire vectors over IPv4 loopback.
 
+The gate record includes the verified revisions, reproduction commands, and recommended next transport. [HTTP interoperability gate](docs/http-gate.md)
+
 ## Run the TypeScript proof
 
 From the repository root, install the locked dependencies, build and run the tests.
