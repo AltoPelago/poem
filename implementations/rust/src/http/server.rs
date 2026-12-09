@@ -27,6 +27,7 @@ use super::{
     DEFAULT_DEADLINE, HOST, MAX_HEADER_BYTES, MEDIA_TYPE, PATH, expired, has_representation,
     read_body,
 };
+use crate::read_service::{read_value, value};
 use crate::{
     Message, Policy, Rejection, body_record, counter::CounterStore, decode_for_policy,
     encode_message, queue::Queue,
@@ -269,32 +270,6 @@ async fn handle(
             }
         }
         _ => reject(StatusCode::BAD_REQUEST),
-    }
-}
-
-fn value<'a>(body: &'a [TelexRecord], path: &str) -> Option<&'a str> {
-    let [record] = body else {
-        return None;
-    };
-    if record.get("path") != Some(path) || record.get("kind") != Some("StringLiteral") {
-        return None;
-    }
-    record.get("value")
-}
-
-fn read_value(body: &[TelexRecord], lookup: impl FnOnce(&str) -> Option<String>) -> TelexRecord {
-    let Some(key) = value(body, "$.key").filter(|key| {
-        key.len() <= 64
-            && key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            && key
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    }) else {
-        return body_record("$.error", "StringLiteral", "invalid-read".into());
-    };
-    match lookup(key) {
-        Some(found) => body_record("$.value", "StringLiteral", found),
-        None => body_record("$.error", "StringLiteral", "not-found".into()),
     }
 }
 
