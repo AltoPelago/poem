@@ -45,7 +45,7 @@ const MAX_WIRE_INTERVAL: usize = 2 * MAX_BODY_BYTES;
 const MAX_WRITE_BYTES: usize = 65_536;
 const PROTOCOL_VERSION: &str = "13";
 type Reply = Response<Empty<Bytes>>;
-pub(super) type Socket = WebSocketStream<WireStream<TokioIo<Upgraded>>>;
+pub(super) type Socket = WebSocketStream<TokioIo<Upgraded>>;
 
 fn config() -> WebSocketConfig {
     WebSocketConfig::default()
@@ -58,9 +58,10 @@ fn config() -> WebSocketConfig {
 
 pub(super) async fn connect(port: u16) -> io::Result<(Socket, WireBudget)> {
     let tcp = TcpStream::connect((HOST_IP, port)).await?;
+    let (stream, budget) = WireStream::for_upgrade(tcp);
     let (mut sender, connection) = http_client::Builder::new()
         .max_header_size(MAX_HEAD_BYTES)
-        .handshake(TokioIo::new(tcp))
+        .handshake(TokioIo::new(stream))
         .await
         .map_err(invalid_handshake)?;
     let key = generate_key();
@@ -101,11 +102,12 @@ pub(super) async fn connect(port: u16) -> io::Result<(Socket, WireBudget)> {
     let (upgraded, ()) = tokio::try_join!(receive_upgrade, async {
         connection.with_upgrades().await.map_err(invalid_handshake)
     })?;
-    Ok(open_socket(upgraded, Role::Client).await)
+    Ok(open_socket(upgraded, Role::Client, budget).await)
 }
 
 pub(super) async fn accept(stream: TcpStream, port: u16) -> io::Result<(Socket, WireBudget)> {
     let host = format!("{HOST_IP}:{port}");
+    let (stream, budget) = WireStream::for_upgrade(stream);
     let (send, receive) = oneshot::channel();
     let send = std::sync::Mutex::new(Some(send));
     http_server::Builder::new()
@@ -131,17 +133,13 @@ pub(super) async fn accept(stream: TcpStream, port: u16) -> io::Result<(Socket, 
 
     let upgrade: OnUpgrade = receive.await.map_err(invalid_handshake)?;
     let upgraded = upgrade.await.map_err(invalid_handshake)?;
-    Ok(open_socket(upgraded, Role::Server).await)
+    Ok(open_socket(upgraded, Role::Server, budget).await)
 }
 
-async fn open_socket(upgraded: Upgraded, role: Role) -> (Socket, WireBudget) {
-    let budget = WireBudget(Arc::new(AtomicUsize::new(MAX_WIRE_INTERVAL)));
-    let stream = WireStream {
-        inner: TokioIo::new(upgraded),
-        budget: budget.clone(),
-    };
+async fn open_socket(upgraded: Upgraded, role: Role, budget: WireBudget) -> (Socket, WireBudget) {
+    budget.begin_message_interval();
     (
-        WebSocketStream::from_raw_socket(stream, role, Some(config())).await,
+        WebSocketStream::from_raw_socket(TokioIo::new(upgraded), role, Some(config())).await,
         budget,
     )
 }
@@ -229,19 +227,30 @@ fn invalid_handshake(error: impl Into<Box<dyn std::error::Error + Send + Sync>>)
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-/// Counts fresh wire bytes until the provider emits a complete binary or text message.
+/// Counts fresh wire bytes during upgrade and between complete data messages.
 #[derive(Clone)]
 pub(super) struct WireBudget(Arc<AtomicUsize>);
 
 impl WireBudget {
-    pub(super) fn complete_message(&self) {
+    pub(super) fn begin_message_interval(&self) {
         self.0.store(MAX_WIRE_INTERVAL, Ordering::Relaxed);
     }
 }
 
-pub(super) struct WireStream<S> {
+struct WireStream<S> {
     inner: S,
     budget: WireBudget,
+}
+
+impl<S> WireStream<S> {
+    fn for_upgrade(inner: S) -> (Self, WireBudget) {
+        let budget = WireBudget(Arc::new(AtomicUsize::new(MAX_HEAD_BYTES)));
+        let stream = Self {
+            inner,
+            budget: budget.clone(),
+        };
+        (stream, budget)
+    }
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for WireStream<S> {
@@ -312,7 +321,7 @@ mod tests {
             io::ErrorKind::InvalidData
         );
 
-        budget.complete_message();
+        budget.begin_message_interval();
         assert_eq!(stream.read(&mut bytes).await.unwrap(), 6);
         assert_eq!(&bytes[..6], b"second");
     }

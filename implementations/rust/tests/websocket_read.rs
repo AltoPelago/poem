@@ -468,14 +468,7 @@ async fn connector_validates_upgrade_and_preserves_the_switched_stream() {
         let remote = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let head = read_head(&mut stream).await;
-            let key = head
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("sec-websocket-key")
-                        .then(|| value.trim())
-                })
-                .unwrap();
+            let key = request_key(&head);
             let accept = if match_key {
                 derive_accept_key(key.as_bytes())
             } else {
@@ -499,6 +492,42 @@ async fn connector_validates_upgrade_and_preserves_the_switched_stream() {
                 .await
                 .unwrap();
             assert_application(outcome, "$.value", "café");
+        } else {
+            assert_eq!(peer.err().unwrap().kind(), std::io::ErrorKind::InvalidData);
+        }
+        timeout(CHECK, remote).await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn connector_bounds_total_input_before_switching_protocols() {
+    for (value_len, valid) in [(16, true), (2100, false)] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let remote = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_head(&mut stream).await;
+            let accept = derive_accept_key(request_key(&request).as_bytes());
+            let value = "a".repeat(value_len);
+            let hint = format!("HTTP/1.1 103 Early Hints\r\nX-Test: {value}\r\n\r\n");
+            let response = format!(
+                "{hint}{hint}HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            if valid {
+                let mut wire = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
+                assert_eq!(receive(&mut wire).await, binary(READ));
+                wire.send(binary(TERMINAL)).await.unwrap();
+            }
+        });
+        let peer = websocket::connect(port, |_| async { None }).await;
+        if valid {
+            let read = peer
+                .unwrap()
+                .read_with_id("welcome", DEFAULT_DEADLINE, FIXTURE_ID.parse().unwrap())
+                .await
+                .unwrap();
+            assert_application(read, "$.value", "café");
         } else {
             assert_eq!(peer.err().unwrap().kind(), std::io::ErrorKind::InvalidData);
         }
@@ -659,4 +688,14 @@ async fn read_head(stream: &mut TcpStream) -> String {
     })
     .await
     .unwrap()
+}
+
+fn request_key(head: &str) -> &str {
+    head.lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("sec-websocket-key")
+                .then(|| value.trim())
+        })
+        .unwrap()
 }

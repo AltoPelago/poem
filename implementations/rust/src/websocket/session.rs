@@ -248,7 +248,7 @@ impl Session {
                             read = self.commands.recv() => Event::Command(read),
                             frame = receive.next() => {
                                 if matches!(frame, Some(Ok(Frame::Binary(_) | Frame::Text(_)))) {
-                                    wire_budget.complete_message();
+                                    wire_budget.begin_message_interval();
                                 }
                                 Event::Frame(frame)
                             },
