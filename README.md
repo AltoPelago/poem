@@ -43,11 +43,23 @@ On a Tokio runtime, `http::listen_read_server` takes a lookup and a protocol-err
 
 Rust uses a fresh HTTP/1.1 connection per call. Hyper caps input headers at 4 KiB and the loopback listener admits up to sixteen in-flight connections or detached, admitted application operations. The three-second header and body admission deadlines bound input. The client checks its absolute deadline again at settlement and never retries. Rust checks parser errors and buffered extra bytes on the originating connection before reporting success. Queue shutdown discards waiting work and allows an active job to settle. Read and mutation callbacks run on blocking workers, whose admitted work can finish after the connection is lost. The listener waits for admitted blocking work on shutdown.
 
-The Rust counter uses the locked, bundled SQLite provider with the same rollback journal, `synchronous = EXTRA`, and `fullfsync` settings. The staged suite uses relay connections to drop the acknowledgement after queue admission and the terminal after a separately visible commit. It also checks replay, error-loop suppression, invalid framing, deadlines, capacity and rollback. Mixed-language exchange is the next transport gate.
+The Rust counter uses the locked, bundled SQLite provider with the same rollback journal, `synchronous = EXTRA`, and `fullfsync` settings. The staged suite uses relay connections to drop the acknowledgement after queue admission and the terminal after a separately visible commit. It also checks replay, error-loop suppression, invalid framing, deadlines, capacity and rollback.
+
+## Run the TypeScript and Rust HTTP interoperability tests
+
+From the repository root, use Node 24 and Rust 1.93.1 or later.
+
+```sh
+npm --prefix implementations/typescript ci
+npm --prefix implementations/typescript run build
+node --test tests/http-interop.test.mjs
+```
+
+The suite builds the locked Rust test peer and runs seven scenarios for each of the four TypeScript and Rust client/server pairings. The native clients connect directly for successful reads, commits and handoffs. The suite uses IPv4 loopback relays to compare canonical Telex bytes, deliver rejected messages and lose replies on purpose. The mutation loss test reads revision 1 from a separate SQLite connection before dropping the reply, then reads the same revision through a reopened listener. The one-way loss test checks that the paused queue admits exactly one job before the acknowledgement is dropped.
 
 ## Experimental wire contract
 
-- Send one canonical UTF-8 Telex document in one HTTP/1.1 `POST /poem` with `Content-Type: application/vnd.aeon.poem-experiment+telex` and no `Content-Encoding`. Require the explicit `aes.complete.v1` profile and `aeon.document.v1` projection. HTTP framing comes from Node and the adapter waits for the complete bounded body.
+- Send one canonical UTF-8 Telex document in one HTTP/1.1 `POST /poem` with `Content-Type: application/vnd.aeon.poem-experiment+telex` and no `Content-Encoding`. Require the explicit `aes.complete.v1` profile and `aeon.document.v1` projection. The HTTP adapter uses its runtime's framing parser and waits for the complete bounded body.
 - Use the following header records in order, with no additional header records or attributes. The application owns the Telex body plane.
 
 | Header address | Kind | Value |
