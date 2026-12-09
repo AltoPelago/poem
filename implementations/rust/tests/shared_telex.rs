@@ -7,8 +7,8 @@ use aes_telex::{
     encode_telex_with_projection,
 };
 use poem_http_experiment::{MAX_BODY_BYTES, Message, Rejection, decode_message};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
@@ -16,10 +16,10 @@ use sha2::{Digest, Sha256};
 struct Manifest {
     version: u32,
     binding: Value,
-    files: BTreeMap<String, Fixture>,
+    files: BTreeMap<String, Named<Fixture>>,
     // These entries are the HTTP acceptance cases for RS-02.
     #[serde(rename = "cases")]
-    _http_cases: serde::de::IgnoredAny,
+    _http_cases: Vec<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -27,14 +27,14 @@ struct Manifest {
 struct Fixture {
     bytes: usize,
     sha256: String,
-    decoder: Expectation,
+    decoder: Named<Expectation>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Expectation {
-    Message { message: ExpectedMessage },
-    Rejection { rejection: ExpectedRejection },
+    Message { message: Named<ExpectedMessage> },
+    Rejection { rejection: Named<ExpectedRejection> },
 }
 
 #[derive(Deserialize)]
@@ -45,7 +45,7 @@ struct ExpectedMessage {
     #[serde(default, deserialize_with = "optional_field")]
     interaction_id: Option<String>,
     #[serde(default, deserialize_with = "optional_field")]
-    body: Option<Vec<ExpectedRecord>>,
+    body: Option<Vec<Named<ExpectedRecord>>>,
     #[serde(default, deserialize_with = "optional_field")]
     error_id: Option<String>,
 }
@@ -66,6 +66,19 @@ struct ExpectedRejection {
     interaction_id: Option<String>,
 }
 
+// Serde also accepts positional arrays for derived structs. The manifest
+// uses named JSON objects, including nested body and rejection records.
+struct Named<T>(T);
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Named<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let fields = Map::<String, Value>::deserialize(deserializer)?;
+        serde_json::from_value(Value::Object(fields))
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 // The defaults handle missing keys. Present keys must carry a typed value.
 fn optional_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -81,7 +94,8 @@ fn vector_dir() -> PathBuf {
 
 fn manifest() -> Manifest {
     let bytes = fs::read(vector_dir().join("manifest.json")).expect("read shared manifest");
-    let manifest: Manifest = serde_json::from_slice(&bytes).expect("decode v1 vector manifest");
+    let Named(manifest) =
+        serde_json::from_slice::<Named<Manifest>>(&bytes).expect("decode v1 vector manifest");
     assert_eq!(manifest.version, 1);
     manifest
 }
@@ -116,7 +130,7 @@ fn shared_manifest_pins_binding_and_fixture_bytes() {
         manifest.files.keys().cloned().collect::<BTreeSet<_>>(),
         names
     );
-    for (name, fixture) in manifest.files {
+    for (name, Named(fixture)) in manifest.files {
         let bytes = fixture_bytes(&name);
         assert_eq!(bytes.len(), fixture.bytes, "{name}: byte length");
         let digest: String = Sha256::digest(&bytes)
@@ -130,8 +144,11 @@ fn shared_manifest_pins_binding_and_fixture_bytes() {
 #[test]
 fn accepted_vectors_decode_and_reproduce_exact_bytes() {
     let mut checked = 0;
-    for (name, fixture) in manifest().files {
-        if let Expectation::Message { message } = fixture.decoder {
+    for (name, Named(fixture)) in manifest().files {
+        if let Expectation::Message {
+            message: Named(message),
+        } = fixture.decoder.0
+        {
             let (expected, encoded) = reproduce(&message);
             let bytes = fixture_bytes(&name);
             assert_eq!(
@@ -153,8 +170,11 @@ fn accepted_vectors_decode_and_reproduce_exact_bytes() {
 #[test]
 fn rejected_vectors_match_reason_and_disclosure_scope() {
     let mut checked = 0;
-    for (name, fixture) in manifest().files {
-        if let Expectation::Rejection { rejection } = fixture.decoder {
+    for (name, Named(fixture)) in manifest().files {
+        if let Expectation::Rejection {
+            rejection: Named(rejection),
+        } = fixture.decoder.0
+        {
             let actual = decode_message(&fixture_bytes(&name)).unwrap_err();
             assert_eq!(
                 actual.reason(),
@@ -183,16 +203,49 @@ fn omitted_decoder_fields_cannot_be_replaced_by_null() {
         ("read-invalid-metadata-error.telex", "message", "body"),
     ] {
         let mut expected = data["files"][file]["decoder"].clone();
-        assert!(serde_json::from_value::<Expectation>(expected.clone()).is_ok());
+        assert!(serde_json::from_value::<Named<Expectation>>(expected.clone()).is_ok());
         let object = expected[object]
             .as_object_mut()
             .expect("decoder expectation");
         assert!(object.insert(field.into(), Value::Null).is_none());
         assert!(
-            serde_json::from_value::<Expectation>(expected).is_err(),
+            serde_json::from_value::<Named<Expectation>>(expected).is_err(),
             "{file}: {field}"
         );
     }
+}
+
+#[test]
+fn fixture_expectations_require_named_objects() {
+    let data: Value =
+        serde_json::from_slice(&fixture_bytes("manifest.json")).expect("read manifest JSON");
+    let files = &data["files"];
+    let read = &files["read-request.telex"];
+    let mut body_tuple = read["decoder"].clone();
+    body_tuple["message"]["body"][0] = json!(["$.key", "StringLiteral", "welcome"]);
+    let mut rejection_tuple = files["read-missing-projection.telex"]["decoder"].clone();
+    rejection_tuple["rejection"] = json!(["representation"]);
+
+    assert!(serde_json::from_value::<Named<Expectation>>(read["decoder"].clone()).is_ok());
+    assert!(serde_json::from_value::<Named<Expectation>>(body_tuple).is_err());
+    assert!(serde_json::from_value::<Named<Expectation>>(rejection_tuple).is_err());
+    assert!(
+        serde_json::from_value::<Named<Fixture>>(json!([
+            read["bytes"],
+            read["sha256"],
+            read["decoder"]
+        ]))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<Named<Manifest>>(json!([
+            data["version"],
+            data["binding"],
+            files,
+            data["cases"]
+        ]))
+        .is_err()
+    );
 }
 
 // Build the golden messages from the manifest's logical values, without parsing
@@ -222,7 +275,7 @@ fn reproduce(expected: &ExpectedMessage) -> (Message, String) {
     let body = expected.body.as_ref().map(|records| {
         records
             .iter()
-            .map(|record| {
+            .map(|Named(record)| {
                 TelexRecord::new(vec![
                     ("path".into(), record.path.clone()),
                     ("kind".into(), record.kind.clone()),
