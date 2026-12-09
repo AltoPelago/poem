@@ -27,6 +27,18 @@ try {
 }
 ```
 
+## Run the Rust Telex proof
+
+From the repository root, run the Rust checks with Rust 1.93.1 or later.
+
+```sh
+cargo test --locked --manifest-path implementations/rust/Cargo.toml
+```
+
+The [Rust lockfile](implementations/rust/Cargo.lock) pins the registry graph. The [manifest](implementations/rust/Cargo.toml) pins `altopelago-aes-telex` 0.4.1, Hyper 1.13.1 with its HTTP/1 client and server features, Tokio 1.54.1, `hyper-util` 0.1.21, and `http-body-util` 0.1.5.
+
+The Rust tests read the [shared vector manifest](vectors/http/manifest.json) directly. They verify all twelve file digests and decode and independently write the six accepted messages byte for byte. For each of the six negative fixtures, they check the rejection reason and any validated initiation ID. The fixture writer takes the manifest's logical values as input. The Rust HTTP exchange and mixed-language tests are subsequent steps.
+
 ## Experimental wire contract
 
 - Send one canonical UTF-8 Telex document in one HTTP/1.1 `POST /poem` with `Content-Type: application/vnd.aeon.poem-experiment+telex` and no `Content-Encoding`. Require the explicit `aes.complete.v1` profile and `aeon.document.v1` projection. HTTP framing comes from Node and the adapter waits for the complete bounded body.
