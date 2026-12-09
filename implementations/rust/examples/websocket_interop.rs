@@ -9,7 +9,7 @@ use std::{
 
 use poem_http_experiment::{
     counter::CounterStore,
-    websocket::{self, Listener, Peer, ReadInputError, ReadOutcome, Unknown},
+    websocket::{self, HandoffOutcome, Listener, Peer, ReadInputError, ReadOutcome, Unknown},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -38,6 +38,13 @@ enum Command {
         tag: u32,
         id: String,
     },
+    Handoff {
+        peer: u32,
+        tag: u32,
+        id: String,
+        message: String,
+    },
+    Resume,
     Release {
         key: String,
         value: Option<String>,
@@ -55,13 +62,14 @@ async fn main() -> Result<()> {
         let lookups = lookups.clone();
         move |key| {
             let lookups = lookups.clone();
-            async move { lookup_value(lookups, key).await }
+            async move { controlled(lookups, key, "lookup").await }
         }
     };
     let mut peers = HashMap::new();
     let mut tasks = JoinSet::new();
     let mut next = 1;
     let mut input = read_commands();
+    let mut queue = None;
     let (mut listener, connect_port) = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [mode] if mode == "listen" => {
             let listener = websocket::listen(lookup.clone()).await?;
@@ -73,6 +81,23 @@ async fn main() -> Result<()> {
             ready(&listener);
             (Some(listener), None)
         }
+        [mode, capacity] if mode == "one-way" => {
+            let jobs = lookups.clone();
+            let server = websocket::listen_one_way(
+                move |message| {
+                    let jobs = jobs.clone();
+                    async move {
+                        let _ = controlled(jobs, message, "job").await;
+                    }
+                },
+                capacity.parse()?,
+                true,
+            )
+            .await?;
+            ready(&server.listener);
+            queue = Some(server);
+            (None, None)
+        }
         [mode, port] if mode == "connect" => {
             let port = port.parse()?;
             attach(
@@ -83,7 +108,12 @@ async fn main() -> Result<()> {
             )?;
             (None, Some(port))
         }
-        _ => return Err(invalid("expected listen, counter <path>, or connect <port>").into()),
+        _ => {
+            return Err(invalid(
+                "expected listen, counter <path>, one-way <capacity>, or connect <port>",
+            )
+            .into());
+        }
     };
     loop {
         tokio::select! {
@@ -94,16 +124,24 @@ async fn main() -> Result<()> {
                         let peer = find_peer(&peers, peer)?.clone();
                         let id = Uuid::parse_str(&id)?;
                         tasks.spawn(async move {
-                            outcome(tag, peer.read_with_id(&key, Duration::from_secs(5), id).await);
+                            outcome(tag, peer.read_with_id(&key, Duration::from_secs(5), id).await.map(terminal));
                         });
                     }
                     Command::Increment { peer, tag, id } => {
                         let peer = find_peer(&peers, peer)?.clone();
                         let id = Uuid::parse_str(&id)?;
                         tasks.spawn(async move {
-                            outcome(tag, peer.increment_counter_with_id(Duration::from_secs(5), id).await);
+                            outcome(tag, peer.increment_counter_with_id(Duration::from_secs(5), id).await.map(terminal));
                         });
                     }
+                    Command::Handoff { peer, tag, id, message } => {
+                        let peer = find_peer(&peers, peer)?.clone();
+                        let id = Uuid::parse_str(&id)?;
+                        tasks.spawn(async move {
+                            outcome(tag, peer.send_one_way_with_id(&message, Duration::from_secs(5), id).await.map(handoff));
+                        });
+                    }
+                    Command::Resume => queue.as_ref().ok_or_else(|| invalid("no one-way queue"))?.resume(),
                     Command::Release { key, value } => {
                         let responder = lookups.lock().unwrap().remove(&key).ok_or_else(|| invalid("unknown lookup"))?;
                         responder.send(value).map_err(|_| invalid("lookup receiver dropped"))?;
@@ -128,7 +166,9 @@ async fn main() -> Result<()> {
             Some(join) = tasks.join_next() => join?,
         }
     }
-    if let Some(listener) = listener {
+    if let Some(queue) = queue {
+        queue.listener.shutdown().await?;
+    } else if let Some(listener) = listener {
         listener.shutdown().await?;
     } else {
         for peer in peers.values() {
@@ -176,7 +216,7 @@ fn find_peer(peers: &HashMap<u32, Arc<Peer>>, peer: u32) -> io::Result<&Arc<Peer
     peers.get(&peer).ok_or_else(|| invalid("unknown peer"))
 }
 
-async fn lookup_value(lookups: Lookups, key: String) -> Option<String> {
+async fn controlled(lookups: Lookups, key: String, event: &str) -> Option<String> {
     let (send, receive) = oneshot::channel();
     {
         let mut waiting = lookups.lock().unwrap();
@@ -186,7 +226,7 @@ async fn lookup_value(lookups: Lookups, key: String) -> Option<String> {
         );
         waiting.insert(key.clone(), send);
     }
-    emit(json!({"event": "lookup", "key": key}));
+    emit(json!({"event": event, "key": key}));
     let value = receive.await.ok().flatten();
     emit(json!({"event": "released", "key": key}));
     value
@@ -219,9 +259,9 @@ fn ready(listener: &Listener) {
     emit(json!({"event": "ready", "port": listener.local_addr().port()}));
 }
 
-fn outcome(tag: u32, result: std::result::Result<ReadOutcome, ReadInputError>) {
+fn outcome(tag: u32, result: std::result::Result<Value, ReadInputError>) {
     match result {
-        Ok(outcome) => emit(json!({"event": "outcome", "tag": tag, "outcome": terminal(outcome)})),
+        Ok(outcome) => emit(json!({"event": "outcome", "tag": tag, "outcome": outcome})),
         Err(error) => {
             emit(json!({"event": "input-error", "tag": tag, "error": format!("{error:?}")}))
         }
@@ -246,15 +286,25 @@ fn terminal(outcome: ReadOutcome) -> Value {
         ReadOutcome::ProtocolError(error_id) => {
             json!({"kind": "protocol-error", "errorId": error_id})
         }
-        ReadOutcome::Unknown(reason) => {
-            let reason = match reason {
-                Unknown::Capacity => "capacity",
-                Unknown::Timeout => "timeout",
-                Unknown::Transport => "transport",
-            };
-            json!({"kind": "unknown", "reason": reason})
-        }
+        ReadOutcome::Unknown(reason) => unknown(reason),
     }
+}
+
+fn handoff(result: HandoffOutcome) -> Value {
+    match result {
+        HandoffOutcome::HandedOff => json!({"kind": "handed-off"}),
+        HandoffOutcome::QueueFull => json!({"kind": "rejected", "reason": "full"}),
+        HandoffOutcome::Unknown(reason) => unknown(reason),
+    }
+}
+
+fn unknown(reason: Unknown) -> Value {
+    let reason = match reason {
+        Unknown::Capacity => "capacity",
+        Unknown::Timeout => "timeout",
+        Unknown::Transport => "transport",
+    };
+    json!({"kind": "unknown", "reason": reason})
 }
 
 fn emit(event: Value) {

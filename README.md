@@ -8,6 +8,8 @@ The WebSocket read matrix exercises overlapping reads initiated by either peer o
 
 The WebSocket mutation matrix checks durable counter revisions and an unknown sender outcome when the reply is lost after commit. [WebSocket mutation proof](docs/websocket-mutation.md)
 
+The one-way WebSocket matrix verifies correlated queue admission, saturation, and acknowledgement loss. [WebSocket handoff proof](docs/websocket-one-way.md)
+
 ## Run the TypeScript proof
 
 From the repository root, install the locked dependencies, build and run the tests.

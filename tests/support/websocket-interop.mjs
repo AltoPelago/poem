@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import {
-    connectWebSocketPeer, listenWebSocketMutationServer, listenWebSocketReadServer, WEBSOCKET_SUBPROTOCOL,
+    connectWebSocketPeer, listenWebSocketMutationServer, listenWebSocketOneWayServer, listenWebSocketReadServer, WEBSOCKET_SUBPROTOCOL,
 } from '../../implementations/typescript/dist/websocket.js';
 
 const require = createRequire(new URL('../../implementations/typescript/package.json', import.meta.url));
@@ -33,6 +33,7 @@ export async function checkRustWebSocketPeer() {
 
 class Observations {
     entries = [];
+    nextJob = 0;
     signal = new EventEmitter();
     error;
 
@@ -40,7 +41,7 @@ class Observations {
         if (this.entries.length === MAX_EVENTS) {
             this.fail(new Error('WebSocket harness event limit exceeded'));
         } else {
-            this.entries.push(entry);
+            this.entries.push(entry.event === 'job' ? { ...entry, index: this.nextJob++ } : entry);
             this.signal.emit('change');
         }
     }
@@ -73,11 +74,15 @@ export function openCounterEndpoint(t, language, counterPath) {
     return open(t, language, { counterPath });
 }
 
-async function open(t, language, { port, counterPath }) {
+export function openQueueEndpoint(t, language, capacity) {
+    return open(t, language, { capacity });
+}
+
+async function open(t, language, { port, counterPath, capacity }) {
     const events = new Observations();
     const binding = language === 'Rust'
-        ? startRust(t, port, counterPath, events)
-        : await startTypeScript(t, port, counterPath, events);
+        ? startRust(t, port, counterPath, capacity, events)
+        : await startTypeScript(t, port, counterPath, capacity, events);
     let nextTag = 1;
     const event = (kind, fields) => events.wait(
         entry => entry.event === kind && Object.entries(fields).every(([key, value]) => entry[key] === value),
@@ -105,6 +110,10 @@ async function open(t, language, { port, counterPath }) {
         lookups: () => events.entries.filter(entry => entry.event === 'lookup').map(entry => entry.key),
         connections: () => events.entries.filter(entry => entry.event === 'peer').map(entry => entry.peer),
         read: (peer, key, id) => request({ command: 'read', peer, key, id }),
+        jobs: () => events.entries.filter(entry => entry.event === 'job').map(entry => entry.key),
+        job: async index => (await event('job', { index })).key,
+        resume: () => binding.command({ command: 'resume' }),
+        handoff: (peer, message, id) => request({ command: 'handoff', peer, message, id }),
         increment: (peer, id) => request({ command: 'increment', peer, id }),
         release(key, value) {
             binding.command({ command: 'release', key, value: value ?? null });
@@ -124,16 +133,17 @@ async function open(t, language, { port, counterPath }) {
     return result;
 }
 
-async function startTypeScript(t, port, counterPath, events) {
+async function startTypeScript(t, port, counterPath, capacity, events) {
     const releases = new Map();
-    async function lookup(key) {
+    async function held(key, event) {
         assert.equal(releases.has(key), false, 'duplicate lookup for ' + key);
         const reply = new Promise(resolve => releases.set(key, resolve));
-        events.push({ event: 'lookup', key });
+        events.push({ event, key });
         const value = await reply;
         events.push({ event: 'released', key });
         return value;
     }
+    const lookup = key => held(key, 'lookup');
     const peers = new Map();
     let nextPeer = 1;
     function attach(peer) {
@@ -156,7 +166,12 @@ async function startTypeScript(t, port, counterPath, events) {
     };
     let stop;
     let connecting;
-    if (counterPath !== undefined) {
+    let queue;
+    if (capacity !== undefined) {
+        queue = await listenWebSocketOneWayServer(message => held(message, 'job'), { capacity, startPaused: true });
+        events.push({ event: 'ready', port: queue.port });
+        stop = () => queue.close();
+    } else if (counterPath !== undefined) {
         const { CounterStore } = await import('../../implementations/typescript/dist/counter-store.js');
         const store = new CounterStore(counterPath);
         try {
@@ -202,6 +217,11 @@ async function startTypeScript(t, port, counterPath, events) {
                 release(command.value ?? undefined);
                 return;
             }
+            if (command.command === 'resume') {
+                assert.ok(queue, 'expected one-way queue');
+                queue.resume();
+                return;
+            }
             if (command.command === 'reconnect') {
                 assert.ok(port !== undefined && peers.size === 0 && connecting === undefined, 'expected a closed connector');
                 connecting = connectWebSocketPeer(port, lookup, options)
@@ -217,9 +237,9 @@ async function startTypeScript(t, port, counterPath, events) {
             }
             nextId = command.id;
             const { tag } = command;
-            const result = command.command === 'increment'
-                ? peer.incrementCounter(5_000)
-                : peer.readKey(command.key, 5_000);
+            const result = command.command === 'increment' ? peer.incrementCounter(5_000)
+                : command.command === 'handoff' ? peer.sendOneWay(command.message, 5_000)
+                    : peer.readKey(command.key, 5_000);
             nextId = undefined;
             void result.then(
                 outcome => events.push({ event: 'outcome', tag, outcome }),
@@ -229,8 +249,9 @@ async function startTypeScript(t, port, counterPath, events) {
     };
 }
 
-function startRust(t, port, counterPath, events) {
-    const args = counterPath !== undefined ? ['counter', counterPath]
+function startRust(t, port, counterPath, capacity, events) {
+    const args = capacity !== undefined ? ['one-way', String(capacity)]
+        : counterPath !== undefined ? ['counter', counterPath]
         : port === undefined ? ['listen'] : ['connect', String(port)];
     const child = spawn(rust, args, { stdio: ['pipe', 'pipe', 'inherit'] });
     let stopping;
@@ -243,7 +264,7 @@ function startRust(t, port, counterPath, events) {
     child.stdin.on('error', error => events.fail(error));
     readPeerLines(child.stdout, line => {
         const event = JSON.parse(line);
-        assert.ok(['ready', 'peer', 'lookup', 'released', 'outcome', 'input-error', 'closed'].includes(event.event));
+        assert.ok(['ready', 'peer', 'lookup', 'job', 'released', 'outcome', 'input-error', 'closed'].includes(event.event));
         events.push(event);
         if (events.error) throw events.error;
     }, error => events.fail(error));
@@ -373,10 +394,10 @@ function observeWire(t, socket) {
     t.after(() => socket.terminate());
     return {
         messages: () => events.entries.length,
-        async receive() {
+        async receive(binary = true) {
             const index = next++;
             const message = await events.wait(entry => entry.index === index, 'raw message ' + index);
-            assert.equal(message.binary, true, 'POEM carrier sends a binary message');
+            assert.equal(message.binary, binary, 'WebSocket carrier message type');
             return message.bytes;
         },
         send(data, options) {
