@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use aes_telex::{
@@ -7,8 +9,11 @@ use aes_telex::{
     encode_telex_with_projection,
 };
 use poem_http_experiment::{MAX_BODY_BYTES, Message, Rejection, decode_message};
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Map, Value, json};
+use serde::{
+    Deserialize,
+    de::{MapAccess, Visitor, value::MapAccessDeserializer},
+};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
@@ -70,12 +75,24 @@ struct ExpectedRejection {
 // uses named JSON objects, including nested body and rejection records.
 struct Named<T>(T);
 
-impl<'de, T: DeserializeOwned> Deserialize<'de> for Named<T> {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Named<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let fields = Map::<String, Value>::deserialize(deserializer)?;
-        serde_json::from_value(Value::Object(fields))
-            .map(Self)
-            .map_err(serde::de::Error::custom)
+        deserializer.deserialize_map(NamedObject(PhantomData))
+    }
+}
+
+struct NamedObject<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for NamedObject<T> {
+    type Value = Named<T>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a named JSON object")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, fields: M) -> Result<Self::Value, M::Error> {
+        // Forward the original fields so Serde can reject duplicate struct keys.
+        T::deserialize(MapAccessDeserializer::new(fields)).map(Named)
     }
 }
 
@@ -246,6 +263,19 @@ fn fixture_expectations_require_named_objects() {
         ]))
         .is_err()
     );
+}
+
+#[test]
+fn duplicate_decoder_fields_cannot_hide_invalid_expectations() {
+    let valid = r#"{"rejection":{"reason":"metadata","interactionId":"574f9552-ccce-4611-a742-5adaed4acb9f"}}"#;
+    assert!(serde_json::from_str::<Named<Expectation>>(valid).is_ok());
+    let duplicate_id = valid.replace(
+        r#""interactionId":"#,
+        r#""interactionId":null,"interactionId":"#,
+    );
+    let duplicate_reason = valid.replace(r#""reason":"#, r#""reason":"representation","reason":"#);
+    assert!(serde_json::from_str::<Named<Expectation>>(&duplicate_id).is_err());
+    assert!(serde_json::from_str::<Named<Expectation>>(&duplicate_reason).is_err());
 }
 
 // Build the golden messages from the manifest's logical values, without parsing
