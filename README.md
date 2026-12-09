@@ -14,6 +14,8 @@ The persistent WebSocket gate records the combined results, exact inputs, shared
 
 The experimental POEM header mapping is qualified against the pinned AEON and AES contracts and both Telex providers. [Header qualification and provider pins](docs/header-qualification.md)
 
+The policy state machines define validation, admission, settlement, timeout, and disconnect behavior. The one-way contract specifies the different HTTP and WebSocket acknowledgements. [Policy state machines](docs/policy-lifecycle.md) · [One-way binding contract](docs/one-way-binding.md)
+
 ## Run the TypeScript proof
 
 From the repository root, install the locked dependencies, build and run the tests.
