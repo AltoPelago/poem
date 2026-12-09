@@ -124,7 +124,7 @@ async fn serve(
 ) -> io::Result<()> {
     let slots = Arc::new(Semaphore::new(MAX_SESSIONS));
     let budget = Arc::new(Semaphore::new(MAX_WORK));
-    let drain_counter = matches!(&service, session::Service::Counter(_));
+    let counter_service = matches!(&service, session::Service::Counter(_));
     let mut connections = JoinSet::new();
     let result = loop {
         tokio::select! {
@@ -153,9 +153,14 @@ async fn serve(
                         }
                     };
                     let (peer, session) = session::Session::new(service, budget);
-                    if accepted.try_send(peer).is_ok() {
-                        session.run(socket, wire_budget, Some(stopping)).await;
-                    }
+                    let held_peer = match accepted.try_send(peer) {
+                        Ok(()) => None,
+                        // A passive counter service can answer without a caller polling accept.
+                        Err(error) if counter_service => Some(error.into_inner()),
+                        Err(_) => return,
+                    };
+                    session.run(socket, wire_budget, Some(stopping)).await;
+                    drop(held_peer);
                 });
             }
         }
@@ -163,7 +168,7 @@ async fn serve(
     drop(listener);
     drop(accepted);
     while connections.join_next().await.is_some() {}
-    if drain_counter {
+    if counter_service {
         let _drained = budget
             .acquire_many(MAX_WORK as u32)
             .await
@@ -184,6 +189,35 @@ mod tests {
     };
 
     use super::*;
+
+    #[tokio::test]
+    async fn counter_serves_after_notification_queue_fills_without_accept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counter.sqlite");
+        let listener = listen_mutation(CounterStore::open(&path).unwrap())
+            .await
+            .unwrap();
+
+        for expected in 1..=MAX_SESSIONS + 1 {
+            let peer = connect(listener.local_addr().port(), |_| async { None })
+                .await
+                .unwrap();
+            let outcome = peer.increment_counter(DEFAULT_DEADLINE).await.unwrap();
+            let ReadOutcome::Application(body) = outcome else {
+                panic!("session {expected} should receive a committed revision, got {outcome:?}");
+            };
+            assert_eq!(body[0].get("value"), Some("committed"));
+            let expected = expected.to_string();
+            assert_eq!(body[1].get("value"), Some(expected.as_str()));
+            peer.close().await;
+        }
+
+        listener.shutdown().await.unwrap();
+        assert_eq!(
+            CounterStore::open(path).unwrap().read().unwrap(),
+            (MAX_SESSIONS + 1) as i64
+        );
+    }
 
     #[tokio::test]
     async fn shutdown_drains_admitted_counter_work_after_socket_loss() {
