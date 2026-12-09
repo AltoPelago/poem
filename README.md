@@ -12,6 +12,8 @@ The one-way WebSocket matrix verifies correlated queue admission, saturation, an
 
 The persistent WebSocket gate records the combined results, exact inputs, shared vectors, commands and limits. [Persistent WebSocket binding gate](docs/websocket-gate.md)
 
+The experimental POEM header mapping is qualified against the pinned AEON and AES contracts and both Telex providers. [Header qualification and provider pins](docs/header-qualification.md)
+
 ## Run the TypeScript proof
 
 From the repository root, install the locked dependencies, build and run the tests.
