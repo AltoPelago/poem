@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer, type RawData } from 'ws';
 
 import { decodeMessage, encodeMessage, MAX_BODY_BYTES, SINGLE_POLICY, type BodyRecord } from './poem.js';
@@ -9,7 +10,9 @@ import { invalidRead, readKeyFromBody, readResult } from './read-service.js';
 const HOST = '127.0.0.1';
 const PATH = '/poem';
 export const WEBSOCKET_SUBPROTOCOL = 'poem.telex.v1';
+const WEBSOCKET_VERSION = 13;
 const DEADLINE_MS = 3_000;
+const MAX_SESSIONS = 16;
 const MAX_PENDING = 16;
 const MAX_LOOKUPS = 16;
 const MAX_IDS = 256;
@@ -86,8 +89,15 @@ class ReadPeer implements WebSocketReadPeer {
         if (!this.#isOpen()) {
             return { kind: 'unknown', reason: 'transport' };
         }
+        if (this.#atCapacity()) {
+            return { kind: 'unknown', reason: 'capacity' };
+        }
         const id = this.createInteractionId();
-        if (this.#pending.size >= MAX_PENDING || this.#issued.size >= MAX_IDS) {
+        // The caller-supplied factory can close the peer or start another read.
+        if (!this.#isOpen()) {
+            return { kind: 'unknown', reason: 'transport' };
+        }
+        if (this.#atCapacity()) {
             return { kind: 'unknown', reason: 'capacity' };
         }
         if (this.#issued.has(id)) {
@@ -123,6 +133,10 @@ class ReadPeer implements WebSocketReadPeer {
 
     #isOpen(): boolean {
         return !this.#stopped && this.socket.readyState === WebSocket.OPEN;
+    }
+
+    #atCapacity(): boolean {
+        return this.#pending.size >= MAX_PENDING || this.#issued.size >= MAX_IDS;
     }
 
     #stop(): void {
@@ -181,7 +195,7 @@ class ReadPeer implements WebSocketReadPeer {
     }
 
     #onMessage(bytes: RawData, binary: boolean): void {
-        if (!this.#isOpen() || !binary || !Buffer.isBuffer(bytes)) {
+        if (this.#stopped || !binary || !Buffer.isBuffer(bytes)) {
             return;
         }
         let message: ReturnType<typeof decodeMessage>;
@@ -196,7 +210,7 @@ class ReadPeer implements WebSocketReadPeer {
         }
         const { interactionId } = message;
         if (message.role === 'initiation') {
-            if (this.#received.has(interactionId)) {
+            if (!this.#isOpen() || this.#received.has(interactionId)) {
                 return;
             }
             if (this.#received.size >= MAX_IDS) {
@@ -251,8 +265,13 @@ export async function connectWebSocketReadPeer(
         throw new RangeError('Expected a valid loopback port');
     }
     const socket = new WebSocket('ws://' + HOST + ':' + port + PATH, WEBSOCKET_SUBPROTOCOL,
-        { ...wireOptions, followRedirects: false, handshakeTimeout: DEADLINE_MS });
+        { ...wireOptions, followRedirects: false, handshakeTimeout: DEADLINE_MS, protocolVersion: WEBSOCKET_VERSION });
     const peer = new ReadPeer(socket, lookup, { active: 0 }, options.createInteractionId ?? randomUUID);
+    socket.once('upgrade', response => {
+        if (response.httpVersion !== '1.1') {
+            peer.abort();
+        }
+    });
     await once(socket, 'open');
     return peer;
 }
@@ -268,23 +287,40 @@ export async function listenWebSocketReadServer(
         requestTimeout: DEADLINE_MS,
         connectionsCheckingInterval: 1_000,
     }, (_request, response) => response.writeHead(404, { connection: 'close' }).end());
-    http.maxConnections = 16;
+    http.maxConnections = MAX_SESSIONS;
     const server = new WebSocketServer({ ...wireOptions, noServer: true });
     const budget = { active: 0 };
     const createId = options.createInteractionId ?? randomUUID;
+    let notifying = 0;
     let stopping: Promise<void> | undefined;
 
     http.on('upgrade', (request, socket, head) => {
-        const protocols = request.headersDistinct['sec-websocket-protocol'];
-        if (stopping !== undefined || server.clients.size >= 16
-            || request.httpVersion !== '1.1' || request.url !== PATH
-            || protocols?.length !== 1 || protocols[0] !== WEBSOCKET_SUBPROTOCOL) {
-            socket.destroy();
+        if (stopping !== undefined || server.clients.size >= MAX_SESSIONS || notifying >= MAX_SESSIONS) {
+            rejectUpgrade(socket, '503 Service Unavailable');
+            return;
+        }
+        if (request.url !== PATH) {
+            rejectUpgrade(socket, '404 Not Found');
+            return;
+        }
+        const headers = request.headersDistinct;
+        const [host] = headers.host ?? [];
+        const versions = headers['sec-websocket-version'];
+        const protocols = headers['sec-websocket-protocol'];
+        if (request.httpVersion !== '1.1' || headers.host?.length !== 1
+            || host !== HOST + ':' + request.socket.localPort
+            || versions?.length !== 1 || protocols?.length !== 1 || protocols[0] !== WEBSOCKET_SUBPROTOCOL) {
+            rejectUpgrade(socket, '400 Bad Request');
+            return;
+        }
+        if (versions[0] !== String(WEBSOCKET_VERSION)) {
+            rejectUpgrade(socket, '426 Upgrade Required', 'Sec-WebSocket-Version: ' + WEBSOCKET_VERSION + '\r\n');
             return;
         }
         server.handleUpgrade(request, socket, head, upgraded => {
             const peer = new ReadPeer(upgraded, lookup, budget, createId);
-            void Promise.resolve().then(() => onPeer(peer)).catch(() => peer.abort());
+            notifying++;
+            void Promise.resolve().then(() => onPeer(peer)).catch(() => peer.abort()).finally(() => { notifying--; });
         });
     });
 
@@ -311,4 +347,10 @@ export async function listenWebSocketReadServer(
             return stopping;
         },
     };
+}
+
+function rejectUpgrade(socket: Duplex, status: string, extra = ''): void {
+    socket.once('error', () => socket.destroy());
+    socket.end('HTTP/1.1 ' + status + '\r\n' + extra + 'Connection: close\r\nContent-Length: 0\r\n\r\n',
+        () => socket.destroy());
 }

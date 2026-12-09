@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
+import type { Socket } from 'node:net';
 import { test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 
 import { decodeMessage, encodeMessage, MAX_BODY_BYTES, ONE_WAY_POLICY } from './poem.js';
 import {
@@ -123,6 +126,8 @@ test('reassembles one binary Telex message and ignores duplicate initiations bef
     assert.deepEqual(ping, Buffer.from('fragment seen'));
     assert.deepEqual(lookup.calls, []);
     socket.send(bytes.subarray(80), { binary: true, fin: true });
+    await lookup.wait('welcome');
+    assert.deepEqual(lookup.calls, ['welcome'], 'the completed fragmented message reaches the lookup');
 
     socket.send(bytes);
     socket.send(request(SECOND, 'before'));
@@ -229,15 +234,25 @@ test('timeout frees pending state and the same live connection never reuses an i
 });
 
 test('outbound reads and server callbacks stay bounded during reconnect', TIMEOUT, async t => {
+    const wire = traceWire(t);
     const keys = Array.from({ length: 16 }, (_, index) => 'held-' + index);
     const lookup = controlled(...keys, 'after-release');
     const listener = await listenWebSocketReadServer(lookup.lookup, () => {});
     t.after(() => listener.close());
 
-    const first = await connectWebSocketReadPeer(listener.port, () => undefined);
+    let allocated = 0;
+    const first = await connectWebSocketReadPeer(listener.port, () => undefined, {
+        createInteractionId() {
+            assert.ok(allocated < keys.length, 'saturated peer skips its ID factory');
+            allocated++;
+            return randomUUID();
+        },
+    });
     const pending = keys.map(key => first.readKey(key));
     await lookup.startedFor(keys);
     assert.deepEqual(await first.readKey('local-limit'), unknown('capacity'));
+    assert.equal(allocated, keys.length);
+    assert.deepEqual([...wire.values()].map(messages => messages.length), [keys.length]);
     assert.deepEqual(lookup.calls, keys);
     await first.close();
     assert.deepEqual(await Promise.all(pending), keys.map(() => unknown('transport')));
@@ -268,6 +283,7 @@ test('application validation and lookup misses retain the HTTP read payload sema
 });
 
 test('a live connection keeps a bounded history of allocated IDs', TIMEOUT, async t => {
+    const wire = traceWire(t);
     const listener = await listenWebSocketReadServer(key => key, () => {});
     t.after(() => listener.close());
     const client = await connectWebSocketReadPeer(listener.port, () => undefined);
@@ -275,6 +291,7 @@ test('a live connection keeps a bounded history of allocated IDs', TIMEOUT, asyn
         assert.deepEqual(await client.readKey('accepted'), value('accepted'));
     }
     assert.deepEqual(await client.readKey('id-limit'), unknown('capacity'));
+    assert.deepEqual([...wire.values()].map(messages => messages.length), [256, 256]);
     await client.close();
     const reconnected = await connectWebSocketReadPeer(listener.port, () => undefined);
     assert.deepEqual(await reconnected.readKey('fresh-scope'), value('fresh-scope'));
@@ -297,6 +314,11 @@ test('requires the exact upgrade path and subprotocol and bounds complete messag
         socket.on('error', () => {});
         await assert.rejects(once(socket, 'open'));
     }
+    const legacy = await probeUpgrade(listener.port, '8', true);
+    assert.equal(legacy.statusCode, 426);
+    assert.equal(legacy.headers['sec-websocket-version'], '13');
+    const missingHost = await probeUpgrade(listener.port, '13', false);
+    assert.equal(missingHost.statusCode, 400);
     assert.equal(connections, 0);
     const { socket } = await rawPeer(t, listener.port);
     const closed = once(socket, 'close');
@@ -305,6 +327,101 @@ test('requires the exact upgrade path and subprotocol and bounds complete messag
     assert.equal(connections, 1);
     assert.deepEqual(lookups, []);
 });
+
+test('the connector rejects an HTTP/1.0 upgrade', TIMEOUT, async t => {
+    const http = createServer();
+    http.on('upgrade', (incoming, socket) => {
+        const key = incoming.headers['sec-websocket-key'];
+        assert.equal(typeof key, 'string');
+        const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.end([
+            'HTTP/1.0 101 Switching Protocols', 'Connection: Upgrade', 'Upgrade: websocket',
+            'Sec-WebSocket-Accept: ' + accept, 'Sec-WebSocket-Protocol: ' + WEBSOCKET_SUBPROTOCOL, '', '',
+        ].join('\r\n'));
+    });
+    const port = await listenHttp(t, http);
+    await assert.rejects(connectWebSocketReadPeer(port, () => undefined));
+});
+
+test('a complete terminal delivered before disconnect settles the read', TIMEOUT, async t => {
+    const http = createServer();
+    const carrier = new WebSocketServer({ noServer: true, clientTracking: false });
+    t.after(() => carrier.close());
+    http.on('upgrade', (incoming, transport, head) => {
+        carrier.handleUpgrade(incoming, transport, head, socket => {
+            socket.on('message', () => {
+                socket.send(terminal(FIRST, 'received before loss'));
+                transport.end();
+            });
+        });
+    });
+    const port = await listenHttp(t, http);
+    const peer = await connectWebSocketReadPeer(port, () => undefined, { createInteractionId: () => FIRST });
+    assert.deepEqual(await peer.readKey('read-before-fin'), value('received before loss'));
+    await peer.closed;
+});
+
+test('detached connection notifications are bounded across repeated connections', TIMEOUT, async t => {
+    const hold = deferred<void>();
+    const ready = inbox<void>();
+    const listener = await listenWebSocketReadServer(() => undefined, () => {
+        ready.push();
+        return hold.promise;
+    });
+    t.after(() => listener.close());
+    for (let index = 0; index < 16; index++) {
+        const peer = await connectWebSocketReadPeer(listener.port, () => undefined);
+        await ready.next();
+        await peer.close();
+    }
+    await assert.rejects(connectWebSocketReadPeer(listener.port, () => undefined), /503/);
+    hold.resolve();
+    await setImmediate();
+    const peer = await connectWebSocketReadPeer(listener.port, () => undefined);
+    await ready.next();
+    await peer.close();
+});
+
+async function listenHttp(t: TestContext, server: Server) {
+    const sockets = new Set<Socket>();
+    server.on('connection', socket => {
+        sockets.add(socket);
+        socket.once('close', () => sockets.delete(socket));
+    });
+    server.listen(0, '127.0.0.1');
+    t.after(() => new Promise<void>(resolve => {
+        server.close(() => resolve());
+        for (const socket of sockets) {
+            socket.destroy();
+        }
+    }));
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    return address.port;
+}
+
+async function probeUpgrade(port: number, version: string, setHost: boolean) {
+    return new Promise<IncomingMessage>((resolve, reject) => {
+        const outgoing = httpRequest({
+            host: '127.0.0.1', port, path: '/poem', setHost, agent: false,
+            headers: {
+                connection: 'Upgrade', upgrade: 'websocket',
+                'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+                'sec-websocket-version': version, 'sec-websocket-protocol': WEBSOCKET_SUBPROTOCOL,
+            },
+        }, response => {
+            response.resume();
+            resolve(response);
+        });
+        outgoing.on('upgrade', (response, socket) => {
+            socket.destroy();
+            resolve(response);
+        });
+        outgoing.on('error', reject);
+        outgoing.end();
+    });
+}
 
 function sameIds() {
     const ids = [FIRST, SECOND];
