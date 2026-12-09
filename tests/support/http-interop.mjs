@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
+import { constants } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
@@ -19,18 +21,17 @@ const exec = promisify(execFile);
 const HOST = '127.0.0.1';
 const IO_MS = 5_000;
 const MAX_WIRE_BYTES = 32_768;
-const manifest = new URL('../../implementations/rust/Cargo.toml', import.meta.url);
-let rust;
+const filename = process.platform === 'win32' ? 'http_interop.exe' : 'http_interop';
+const rust = process.env.POEM_RUST_PEER ?? fileURLToPath(
+    new URL('../../implementations/rust/target/debug/examples/' + filename, import.meta.url),
+);
 
-export async function buildRustPeer() {
-    const { stdout } = await exec('cargo', [
-        'build', '--locked', '--manifest-path', fileURLToPath(manifest), '--example', 'http_interop',
-        '--message-format=json-render-diagnostics',
-    ], { timeout: 180_000, maxBuffer: 4 * 1024 * 1024 });
-    const artifacts = stdout.trim().split('\n').map(line => JSON.parse(line));
-    rust = artifacts.find(record => record.reason === 'compiler-artifact'
-        && record.target.name === 'http_interop' && record.target.kind.includes('example'))?.executable;
-    assert.ok(rust, 'Cargo returned the Rust peer executable path');
+export async function checkRustPeer() {
+    try {
+        await access(rust, constants.X_OK);
+    } catch (cause) {
+        throw new Error('Build the Rust http_interop example first. See the interoperability commands in README.md.', { cause });
+    }
 }
 
 export function clientFor(language) {
@@ -57,7 +58,9 @@ export async function listenPeer(t, language, kind, setting) {
     const events = new EventEmitter();
     function record(event, value) {
         (event === 'lookup' ? lookups : jobs).push(value);
-        events.emit(event, value);
+        if (event === 'job') {
+            events.emit('job:' + value);
+        }
     }
 
     const peer = language === 'Rust'
@@ -68,12 +71,10 @@ export async function listenPeer(t, language, kind, setting) {
         ...peer,
         lookups,
         jobs,
-        async nextJob() {
-            if (jobs.length > 0) {
-                return jobs[0];
+        async waitForJob(value) {
+            if (!jobs.includes(value)) {
+                await once(events, 'job:' + value, { signal: AbortSignal.timeout(IO_MS) });
             }
-            const [job] = await within(once(events, 'job'), 'queue delivery');
-            return job;
         },
     };
 }

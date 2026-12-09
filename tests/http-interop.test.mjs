@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { before, describe, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import {
-    MEDIA_TYPE, buildRustPeer, clientFor, listenPeer, post, relay, sendIncomplete,
+    MEDIA_TYPE, checkRustPeer, clientFor, listenPeer, post, relay, sendIncomplete,
 } from './support/http-interop.mjs';
 
 const fixtures = new URL('../vectors/http/', import.meta.url);
@@ -32,7 +33,7 @@ const unknown = reason => ({ kind: 'unknown', reason });
 const http = status => ({ kind: 'unknown', reason: 'http-status', status });
 const handedOff = { kind: 'handed-off' };
 
-before(buildRustPeer);
+before(checkRustPeer);
 
 for (const initiator of ['TypeScript', 'Rust']) {
     for (const responder of ['TypeScript', 'Rust']) {
@@ -172,15 +173,37 @@ for (const initiator of ['TypeScript', 'Rust']) {
                         assert.deepEqual(await handoff(peer.port, 'café'), handedOff);
                     }
                     assert.deepEqual(peer.jobs, [], 'paused worker has not run');
-                    assert.deepEqual(await handoff(peer.port, 'full'), http(503));
+                    const full = await relay(t, peer.port);
+                    assert.deepEqual(await handoff(full.port, 'full'), http(503));
+                    assert.equal(full.exchanges.length, 1);
+                    assertReply(full.exchanges[0].reply, 503);
+                    await full.stop();
                     peer.resume();
-                    assert.equal(await peer.nextJob(), 'café');
+                    await peer.waitForJob('café');
+                    const marker = 'end of handoff proof';
+                    await admitMarker(handoff, peer.port, marker);
+                    await peer.waitForJob(marker);
                     await peer.stop();
-                    assert.deepEqual(peer.jobs, ['café']);
+                    assert.deepEqual(peer.jobs, ['café', marker]);
                 });
             }
         });
     }
+}
+
+async function admitMarker(handoff, port, marker) {
+    // The first callback can still occupy the single slot when its observation arrives.
+    // Offer the marker again only after a definite HTTP 503 rejection.
+    for (let attempt = 0; attempt < 16; attempt++) {
+        const outcome = await handoff(port, marker);
+        if (outcome.kind === 'handed-off') {
+            assert.deepEqual(outcome, handedOff);
+            return;
+        }
+        assert.deepEqual(outcome, http(503));
+        await setImmediate();
+    }
+    assert.fail('FIFO marker did not get a free queue slot');
 }
 
 function requestId(incoming) {

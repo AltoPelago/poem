@@ -52,10 +52,11 @@ From the repository root, use Node 24 and Rust 1.93.1 or later.
 ```sh
 npm --prefix implementations/typescript ci
 npm --prefix implementations/typescript run build
+cargo build --locked --manifest-path implementations/rust/Cargo.toml --example http_interop
 node --test tests/http-interop.test.mjs
 ```
 
-The suite builds the locked Rust test peer and runs seven scenarios for each of the four TypeScript and Rust client/server pairings. The native clients connect directly for successful reads, commits and handoffs. The suite uses IPv4 loopback relays to compare canonical Telex bytes, deliver rejected messages and lose replies on purpose. The mutation loss test reads revision 1 from a separate SQLite connection before dropping the reply, then reads the same revision through a reopened listener. The one-way loss test checks that the paused queue admits exactly one job before the acknowledgement is dropped.
+The suite runs seven scenarios for each of the four TypeScript and Rust client/server pairings. Set `POEM_RUST_PEER` to the executable path if Cargo uses a custom target directory. The native clients connect directly for successful reads, commits and handoffs. The suite uses IPv4 loopback relays to compare canonical Telex bytes, deliver rejected messages and lose replies on purpose. The mutation loss test reads revision 1 from a separate SQLite connection before dropping the reply, then reads the same revision through a reopened listener. The one-way loss test verifies admission before dropping the acknowledgement, then waits for a FIFO marker to detect any extra deliveries.
 
 ## Experimental wire contract
 
