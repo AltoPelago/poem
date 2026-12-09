@@ -1,5 +1,9 @@
 //! Telex representation and POEM metadata for the experimental HTTP binding.
 
+pub mod counter;
+pub mod http;
+mod queue;
+
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, TelexLimits, TelexRecord,
     encode_telex_with_projection_and_limits, parse_telex_with_limits,
@@ -67,18 +71,21 @@ impl Rejection {
 /// Decode one complete canonical POEM message. A correlation ID on an error
 /// identifies a validated initiation prefix; disclosure belongs to the listener.
 pub fn decode_message(bytes: &[u8]) -> Result<Message, Rejection> {
+    decode_for_policy(bytes, None)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Policy {
+    Single,
+    OneWay,
+}
+
+fn decode_for_policy(bytes: &[u8], expected: Option<Policy>) -> Result<Message, Rejection> {
     if bytes.len() > MAX_BODY_BYTES {
         return Err(Rejection::Representation);
     }
     let text = str::from_utf8(bytes).map_err(|_| Rejection::Representation)?;
-    let limits = TelexLimits {
-        max_input_bytes: MAX_BODY_BYTES,
-        max_decoded_payload_bytes: 8_192,
-        max_line_bytes: 4_096,
-        max_events: 64,
-        max_path_depth: 16,
-        ..TelexLimits::default()
-    };
+    let limits = wire_limits();
     let parsed = parse_telex_with_limits(text, &limits).map_err(|_| Rejection::Representation)?;
     let projection = Some(AEON_DOCUMENT_PROJECTION);
     if !parsed.canonical
@@ -111,10 +118,112 @@ pub fn decode_message(bytes: &[u8]) -> Result<Message, Rejection> {
         .records
         .into_iter()
         .partition(|record| record.contains("header"));
-    decode_metadata(&headers, body)
+    decode_metadata(&headers, body, expected)
 }
 
-fn decode_metadata(headers: &[TelexRecord], body: Vec<TelexRecord>) -> Result<Message, Rejection> {
+fn wire_limits() -> TelexLimits {
+    TelexLimits {
+        max_input_bytes: MAX_BODY_BYTES,
+        max_decoded_payload_bytes: 8_192,
+        max_line_bytes: 4_096,
+        max_events: 64,
+        max_path_depth: 16,
+        ..TelexLimits::default()
+    }
+}
+
+fn encode_message(message: Message) -> Result<String, Rejection> {
+    let (policy, role, id, error, body) = match message {
+        Message::SingleInitiation {
+            interaction_id,
+            body,
+        } => (
+            SINGLE_POLICY,
+            "initiation",
+            Some(interaction_id),
+            None,
+            body,
+        ),
+        Message::OneWayInitiation {
+            interaction_id,
+            body,
+        } => (ONE_WAY_POLICY, "initiation", interaction_id, None, body),
+        Message::ApplicationResponse {
+            interaction_id,
+            body,
+        } => (
+            SINGLE_POLICY,
+            "application-response",
+            Some(interaction_id),
+            None,
+            body,
+        ),
+        Message::ProtocolError {
+            interaction_id,
+            error_id,
+        } => (
+            SINGLE_POLICY,
+            "protocol-error",
+            Some(interaction_id),
+            Some(error_id),
+            Vec::new(),
+        ),
+    };
+    let mut records = vec![TelexRecord::new(vec![
+        ("header".into(), HEADER.into()),
+        ("kind".into(), "ObjectNode".into()),
+    ])];
+    let mut header = |field: &str, value: String| {
+        records.push(TelexRecord::new(vec![
+            ("header".into(), format!("{HEADER}.{field}")),
+            ("kind".into(), "StringLiteral".into()),
+            ("value".into(), value),
+        ]));
+    };
+    header("protocol", PROTOCOL.into());
+    header("policy", policy.into());
+    header("role", role.into());
+    if let Some(id) = id {
+        header("interaction", id);
+    }
+    if let Some(error) = error {
+        header("error", error);
+    }
+    let limits = wire_limits();
+    if body.len() > limits.max_events - records.len()
+        || body.iter().any(|record| {
+            record
+                .get("value")
+                .is_some_and(|value| value.len() > limits.max_line_bytes - 6)
+        })
+    {
+        return Err(Rejection::Representation);
+    }
+    records.extend(body);
+    let text = encode_telex_with_projection_and_limits(
+        &records,
+        Some(COMPLETE_AES_PROFILE),
+        Some(AEON_DOCUMENT_PROJECTION),
+        &limits,
+    )
+    .map_err(|_| Rejection::Representation)?;
+    decode_message(text.as_bytes())?;
+    Ok(text)
+}
+
+fn body_record(path: &str, kind: &str, value: String) -> TelexRecord {
+    TelexRecord::new(vec![
+        ("path".into(), path.into()),
+        ("kind".into(), kind.into()),
+        ("value".into(), value),
+    ])
+}
+
+fn decode_metadata(
+    headers: &[TelexRecord],
+    body: Vec<TelexRecord>,
+    expected: Option<Policy>,
+) -> Result<Message, Rejection> {
     let root = headers.first().ok_or(Rejection::Metadata)?;
     if root.get("header") != Some(HEADER)
         || root.get("kind") != Some("ObjectNode")
@@ -125,12 +234,16 @@ fn decode_metadata(headers: &[TelexRecord], body: Vec<TelexRecord>) -> Result<Me
     if header_value(headers.get(1), "protocol")? != PROTOCOL {
         return Err(Rejection::Protocol);
     }
-    let policy = header_value(headers.get(2), "policy")?;
-    if policy != SINGLE_POLICY && policy != ONE_WAY_POLICY {
+    let policy = match header_value(headers.get(2), "policy")? {
+        SINGLE_POLICY => Policy::Single,
+        ONE_WAY_POLICY => Policy::OneWay,
+        _ => return Err(Rejection::Policy),
+    };
+    if expected.is_some_and(|expected| expected != policy) {
         return Err(Rejection::Policy);
     }
     let role = header_value(headers.get(3), "role")?;
-    if policy == ONE_WAY_POLICY {
+    if policy == Policy::OneWay {
         if role != "initiation" {
             return Err(Rejection::Role);
         }
