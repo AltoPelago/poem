@@ -1,14 +1,27 @@
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, TELEX_VERSION, TelexRecord,
     encode_telex_with_projection,
 };
 use poem_http_experiment::{MAX_BODY_BYTES, Message, Rejection, decode_message};
+use poem_http_experiment::{
+    counter::CounterStore,
+    http::{
+        DEFAULT_DEADLINE, OneWayOutcome, listen_mutation_server, listen_one_way_server,
+        listen_read_server, send_one_way,
+    },
+};
 use serde::{
     Deserialize,
     de::{MapAccess, Visitor, value::MapAccessDeserializer},
@@ -22,9 +35,53 @@ struct Manifest {
     version: u32,
     binding: Value,
     files: BTreeMap<String, Named<Fixture>>,
-    // These entries are the HTTP acceptance cases for RS-02.
-    #[serde(rename = "cases")]
-    _http_cases: Vec<serde::de::IgnoredAny>,
+    cases: Vec<Named<HttpCase>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HttpCase {
+    id: String,
+    listener: Listener,
+    disclose_protocol_errors: bool,
+    request: String,
+    response: Named<ExpectedResponse>,
+    effects: Named<Effects>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Listener {
+    Read,
+    Mutation,
+    OneWay,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExpectedResponse {
+    status: u16,
+    #[serde(deserialize_with = "nullable")]
+    content_type: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    body: Option<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Effects {
+    lookups: Vec<String>,
+    jobs: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    revision: Option<String>,
+}
+
+fn nullable<'de, D, T>(parser: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(parser)
 }
 
 #[derive(Deserialize)]
@@ -115,6 +172,172 @@ fn manifest() -> Manifest {
         serde_json::from_slice::<Named<Manifest>>(&bytes).expect("decode v1 vector manifest");
     assert_eq!(manifest.version, 1);
     manifest
+}
+
+#[tokio::test]
+async fn shared_http_cases_run_on_rust_listeners() {
+    let manifest = manifest();
+    let mut seen = BTreeSet::new();
+    let mut referenced = BTreeSet::new();
+    for Named(case) in &manifest.cases {
+        assert!(
+            !case.id.is_empty() && seen.insert(&case.id),
+            "duplicate or empty case ID"
+        );
+        assert!(
+            manifest.files.contains_key(&case.request),
+            "{}: missing request",
+            case.id
+        );
+        referenced.insert(&case.request);
+        if let Some(file) = &case.response.0.body {
+            assert!(
+                manifest.files.contains_key(file),
+                "{}: missing response",
+                case.id
+            );
+            referenced.insert(file);
+        }
+        tokio::time::timeout(Duration::from_secs(8), run_http_case(case))
+            .await
+            .unwrap_or_else(|_| panic!("{} exceeded its test deadline", case.id));
+    }
+    assert_eq!(referenced, manifest.files.keys().collect::<BTreeSet<_>>());
+}
+
+async fn run_http_case(case: &HttpCase) {
+    let expected = &case.response.0;
+    let lookups = Arc::new(Mutex::new(Vec::new()));
+    let mut jobs = Vec::new();
+    let mut revision = None;
+    let reply = match case.listener {
+        Listener::Read => {
+            let observed = lookups.clone();
+            let server = listen_read_server(
+                move |key| {
+                    observed.lock().expect("lookups").push(key.into());
+                    (key == "welcome").then(|| "café".into())
+                },
+                case.disclose_protocol_errors,
+            )
+            .await
+            .expect("read server");
+            let reply =
+                support::post(server.local_addr().port(), fixture_bytes(&case.request)).await;
+            server.shutdown().await.expect("drain read server");
+            reply
+        }
+        Listener::Mutation => {
+            let dir = tempfile::tempdir().expect("counter temp directory");
+            let path = dir.path().join("counter.db");
+            let store = CounterStore::open(&path).expect("counter");
+            assert_eq!(store.read().expect("initial revision"), 0);
+            let server = listen_mutation_server(store, case.disclose_protocol_errors)
+                .await
+                .expect("mutation server");
+            let reply =
+                support::post(server.local_addr().port(), fixture_bytes(&case.request)).await;
+            server.shutdown().await.expect("drain mutation server");
+            let counter = CounterStore::open(&path).expect("reopen counter");
+            revision = Some(counter.read().expect("persisted revision").to_string());
+            reply
+        }
+        Listener::OneWay => {
+            assert!(
+                !case.disclose_protocol_errors,
+                "one-way has no disclosure option"
+            );
+            let (sender, mut delivered) = tokio::sync::mpsc::unbounded_channel();
+            let listener = listen_one_way_server(
+                move |job| {
+                    let _ = sender.send(job);
+                    std::future::ready(())
+                },
+                1,
+                true,
+            )
+            .await
+            .expect("one-way listener");
+            let port = listener.server.local_addr().port();
+            let reply = support::post(port, fixture_bytes(&case.request)).await;
+            assert!(
+                matches!(
+                    delivered.try_recv(),
+                    Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+                ),
+                "paused worker ran"
+            );
+            if reply.status == hyper::StatusCode::NO_CONTENT {
+                for name in ["content-length", "transfer-encoding"] {
+                    assert!(!reply.headers.contains_key(name), "204 carried {name}");
+                }
+                listener.resume();
+                jobs.push(delivered.recv().await.expect("accepted job runs"));
+            }
+            let marker = "shared vector queue marker";
+            assert_eq!(
+                send_one_way(port, marker, DEFAULT_DEADLINE).await,
+                Ok(OneWayOutcome::HandedOff)
+            );
+            listener.resume();
+            loop {
+                let job = delivered.recv().await.expect("FIFO marker runs");
+                if job == marker {
+                    break;
+                }
+                jobs.push(job);
+            }
+            listener
+                .server
+                .shutdown()
+                .await
+                .expect("drain one-way server");
+            reply
+        }
+    };
+    assert_eq!(
+        reply.status.as_u16(),
+        expected.status,
+        "{}: HTTP status",
+        case.id
+    );
+    let content_type = reply
+        .headers
+        .get_all(hyper::header::CONTENT_TYPE)
+        .iter()
+        .map(|v| v.to_str().expect("ASCII content type"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        content_type,
+        expected
+            .content_type
+            .as_deref()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        "{}: content type",
+        case.id
+    );
+    assert!(
+        !reply.headers.contains_key(hyper::header::CONTENT_ENCODING),
+        "{}: transport coding",
+        case.id
+    );
+    let bytes = expected
+        .body
+        .as_deref()
+        .map(fixture_bytes)
+        .unwrap_or_default();
+    assert_eq!(&reply.body[..], bytes, "{}: exact response bytes", case.id);
+    let effects = Effects {
+        lookups: lookups.lock().expect("lookup report").clone(),
+        jobs,
+        revision,
+    };
+    assert_eq!(
+        &effects, &case.effects.0,
+        "{}: application effects",
+        case.id
+    );
 }
 
 fn fixture_bytes(name: &str) -> Vec<u8> {

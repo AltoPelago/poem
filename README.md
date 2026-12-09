@@ -1,6 +1,6 @@
 # POEM
 
-The experimental TypeScript implementation supports single-response reads and mutations and one-way queue handoff over HTTP/1.1. The tests run on IPv4 loopback and use the pinned npm release of the AEON AES codec. The wire fixtures live at the repository root for reuse by the Rust implementation.
+The experimental TypeScript and Rust implementations support single-response reads and mutations and one-way queue handoff over HTTP/1.1. Both use pinned AEON AES providers and run the shared wire vectors over IPv4 loopback.
 
 ## Run the TypeScript proof
 
@@ -27,7 +27,7 @@ try {
 }
 ```
 
-## Run the Rust Telex proof
+## Run the Rust HTTP proof
 
 From the repository root, run the Rust checks with Rust 1.93.1 or later.
 
@@ -37,7 +37,13 @@ cargo test --locked --manifest-path implementations/rust/Cargo.toml
 
 The [Rust lockfile](implementations/rust/Cargo.lock) pins the registry graph. The [manifest](implementations/rust/Cargo.toml) pins `altopelago-aes-telex` 0.4.1, Hyper 1.13.1 with its HTTP/1 client and server features, Tokio 1.54.1, `hyper-util` 0.1.21, and `http-body-util` 0.1.5.
 
-The Rust tests read the [shared vector manifest](vectors/http/manifest.json) directly. They verify all twelve file digests and decode and independently write the six accepted messages byte for byte. For each of the six negative fixtures, they check the rejection reason and any validated initiation ID. The fixture writer takes the manifest's logical values as input. The Rust HTTP exchange and mixed-language tests are subsequent steps.
+The Rust tests read the [shared vector manifest](vectors/http/manifest.json) directly. They verify all twelve file digests, independently write the six accepted messages byte for byte, and match the rejection reason and optional initiation ID for all six negative fixtures. They also run all ten manifest cases over real HTTP and compare exact responses, lookup calls, queued deliveries, and revisions after reopening SQLite.
+
+On a Tokio runtime, `http::listen_read_server` takes a lookup and a protocol-error disclosure flag. It returns a loopback listener with `local_addr()` and `shutdown()`. `http::read_key` takes the port, key and timeout, and distinguishes application, protocol-error, and unknown outcomes. Local input failures return `ClientInputError` before sending. `http::listen_mutation_server` takes a file-backed `counter::CounterStore`. `http::listen_one_way_server` takes an asynchronous consumer, capacity and initial pause state. Its pause and resume methods control queued work. `http::increment_counter` and `http::send_one_way` use the same connection scope as reads.
+
+Rust uses a fresh HTTP/1.1 connection per call. Hyper caps input headers at 4 KiB and the loopback listener admits up to sixteen in-flight connections or detached, admitted application operations. The three-second header and body admission deadlines bound input. The client checks its absolute deadline again at settlement and never retries. Rust checks parser errors and buffered extra bytes on the originating connection before reporting success. Queue shutdown discards waiting work and allows an active job to settle. Read and mutation callbacks run on blocking workers, whose admitted work can finish after the connection is lost. The listener waits for admitted blocking work on shutdown.
+
+The Rust counter uses the locked, bundled SQLite provider with the same rollback journal, `synchronous = EXTRA`, and `fullfsync` settings. The staged suite uses relay connections to drop the acknowledgement after queue admission and the terminal after a separately visible commit. It also checks replay, error-loop suppression, invalid framing, deadlines, capacity and rollback. Mixed-language exchange is the next transport gate.
 
 ## Experimental wire contract
 
