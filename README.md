@@ -10,6 +10,8 @@ The WebSocket mutation matrix checks durable counter revisions and an unknown se
 
 The one-way WebSocket matrix verifies correlated queue admission, saturation, and acknowledgement loss. [WebSocket handoff proof](docs/websocket-one-way.md)
 
+The persistent WebSocket gate records the combined results, exact inputs, shared vectors, commands and limits. [Persistent WebSocket binding gate](docs/websocket-gate.md)
+
 ## Run the TypeScript proof
 
 From the repository root, install the locked dependencies, build and run the tests.

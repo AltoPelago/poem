@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "files": {
+    "http/increment-committed-response.telex": {
+      "bytes": 508,
+      "sha256": "ea90efa4b15172385b6227e5465ca8c959aad8b472cc2034f890dfdf15316887"
+    },
+    "http/increment-request.telex": {
+      "bytes": 457,
+      "sha256": "2b84e3ec4176a36ce2dbdb12c91afc101319191b66339c0c67588e6dd6301001"
+    },
+    "http/one-way-request.telex": {
+      "bytes": 353,
+      "sha256": "5a9065039b385a4e5fa9ecab331f8613558b07f08a00a5718bc51b9d7f12f507"
+    },
+    "http/read-invalid-metadata-error.telex": {
+      "bytes": 493,
+      "sha256": "02b9e45be91ca72c59e459449b8be8e185eba8c67d4dea4c063082a380a5d68e"
+    },
+    "http/read-request.telex": {
+      "bytes": 449,
+      "sha256": "153104dc2829b8fd9f8db08d6b7cbda68ceeeee87b18acff684cc1180d0d53a2"
+    },
+    "http/read-response.telex": {
+      "bytes": 459,
+      "sha256": "d004a34c86fa06ae7a9638831468438f68de9144b65a960782b5fee124eec944"
+    },
+    "websocket/handoff-accepted.txt": {
+      "bytes": 61,
+      "sha256": "e73d9f77229056d1861a8240c582e3dad9d2fc3eceda9d5076ccaac3c27a1f0b"
+    },
+    "websocket/handoff-full-trailing-lf.txt": {
+      "bytes": 58,
+      "sha256": "aed87da69b434c28045a693bd8c70245712c09138645999761819bf223b28188"
+    },
+    "websocket/handoff-full.txt": {
+      "bytes": 57,
+      "sha256": "b9aafa7049d00abf0a08f2c03b69b55fc535323f0bee30c8a89f57c35fe0c084"
+    },
+    "websocket/one-way-request.telex": {
+      "bytes": 451,
+      "sha256": "1cac2ca7893e190840e071635debf2e6a1f8aaa395bca5e31c5ef129f0191dad"
+    }
+  }
+}
