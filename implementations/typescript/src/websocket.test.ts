@@ -208,6 +208,27 @@ test('listener shutdown aborts active channels and waits for their closed notifi
     }
 });
 
+test('listener shutdown settles pending reads before the carrier can deliver deferred data', TIMEOUT, async t => {
+    const accepted = inbox<WebSocketReadPeer>();
+    const listener = await listenWebSocketReadServer(key => key, accepted.push, { createInteractionId: () => FIRST });
+    t.after(() => listener.close());
+    const raw = await rawPeer(t, listener.port);
+    const server = await accepted.next();
+    const pending = server.readKey('pending');
+    assert.deepEqual(await raw.messages.next(), request(FIRST, 'pending'));
+
+    const terminate = WebSocket.prototype.terminate;
+    t.mock.method(WebSocket.prototype, 'terminate', function (this: WebSocket) {
+        terminate.call(this);
+        if (this !== raw.socket) {
+            // Model the receiver delivering a complete message while its close notification is still queued.
+            this.emit('message', terminal(FIRST, 'late'), true);
+        }
+    });
+    await listener.close();
+    assert.deepEqual(await pending, unknown('transport'));
+});
+
 test('timeout frees pending state and the same live connection never reuses an issued ID', TIMEOUT, async t => {
     const accepted = inbox<WebSocketReadPeer>();
     const ids = [FIRST, FIRST, SECOND];
@@ -316,6 +337,7 @@ test('requires the exact upgrade path and subprotocol and bounds complete messag
     }
     const legacy = await probeUpgrade(listener.port, '8', true);
     assert.equal(legacy.statusCode, 426);
+    assert.equal(legacy.headers.upgrade, 'websocket');
     assert.equal(legacy.headers['sec-websocket-version'], '13');
     const missingHost = await probeUpgrade(listener.port, '13', false);
     assert.equal(missingHost.statusCode, 400);

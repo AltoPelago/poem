@@ -288,14 +288,15 @@ export async function listenWebSocketReadServer(
         connectionsCheckingInterval: 1_000,
     }, (_request, response) => response.writeHead(404, { connection: 'close' }).end());
     http.maxConnections = MAX_SESSIONS;
-    const server = new WebSocketServer({ ...wireOptions, noServer: true });
+    const server = new WebSocketServer({ ...wireOptions, noServer: true, clientTracking: false });
+    const peers = new Set<ReadPeer>();
     const budget = { active: 0 };
     const createId = options.createInteractionId ?? randomUUID;
     let notifying = 0;
     let stopping: Promise<void> | undefined;
 
     http.on('upgrade', (request, socket, head) => {
-        if (stopping !== undefined || server.clients.size >= MAX_SESSIONS || notifying >= MAX_SESSIONS) {
+        if (stopping !== undefined || peers.size >= MAX_SESSIONS || notifying >= MAX_SESSIONS) {
             rejectUpgrade(socket, '503 Service Unavailable');
             return;
         }
@@ -314,11 +315,13 @@ export async function listenWebSocketReadServer(
             return;
         }
         if (versions[0] !== String(WEBSOCKET_VERSION)) {
-            rejectUpgrade(socket, '426 Upgrade Required', 'Sec-WebSocket-Version: ' + WEBSOCKET_VERSION + '\r\n');
+            rejectUpgrade(socket, '426 Upgrade Required', WEBSOCKET_VERSION);
             return;
         }
         server.handleUpgrade(request, socket, head, upgraded => {
             const peer = new ReadPeer(upgraded, lookup, budget, createId);
+            peers.add(peer);
+            void peer.closed.then(() => peers.delete(peer));
             notifying++;
             void Promise.resolve().then(() => onPeer(peer)).catch(() => peer.abort()).finally(() => { notifying--; });
         });
@@ -339,18 +342,23 @@ export async function listenWebSocketReadServer(
                     http.close(error => error === undefined ? resolve() : reject(error));
                 });
                 http.closeAllConnections();
-                for (const socket of server.clients) {
-                    socket.terminate();
+                const peerClosures = [];
+                for (const peer of peers) {
+                    peer.abort();
+                    peerClosures.push(peer.closed);
                 }
-                await Promise.all([websocketClosed, httpClosed]);
+                await Promise.all([websocketClosed, httpClosed, ...peerClosures]);
             })();
             return stopping;
         },
     };
 }
 
-function rejectUpgrade(socket: Duplex, status: string, extra = ''): void {
+function rejectUpgrade(socket: Duplex, status: string, version?: number): void {
+    const headers = version === undefined
+        ? 'Connection: close\r\n'
+        : 'Connection: Upgrade, close\r\nUpgrade: websocket\r\nSec-WebSocket-Version: ' + version + '\r\n';
     socket.once('error', () => socket.destroy());
-    socket.end('HTTP/1.1 ' + status + '\r\n' + extra + 'Connection: close\r\nContent-Length: 0\r\n\r\n',
+    socket.end('HTTP/1.1 ' + status + '\r\n' + headers + 'Content-Length: 0\r\n\r\n',
         () => socket.destroy());
 }
