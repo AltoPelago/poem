@@ -28,23 +28,31 @@ The rerun used macOS 26.3.1 (a), build `25D771280a`, on arm64. The TypeScript si
 Use Node.js 24.22.2 and Rust 1.93.1. Run this block from a clone containing the gate revision. It builds and tests a clean archive using that archive's Rust executable. This run used prepopulated npm and Cargo caches. Set `npm_cache` if your populated npm cache is outside npm's configured location. For a fresh cache, omit `--offline` from the install and Cargo commands to retrieve the locked dependencies.
 
 ```sh
-revision=aa12d40b298e2c5ad4f035f5b34b01bfbc4fbcc7
-archive_dir=$(mktemp -d)
-git archive "$revision" | tar -xf - -C "$archive_dir"
-
 (
+    set -eu
+    revision=aa12d40b298e2c5ad4f035f5b34b01bfbc4fbcc7
+    archive_dir=$(mktemp -d)
+    git archive --output="$archive_dir/gate.tar" "$revision"
+    tar -xf "$archive_dir/gate.tar" -C "$archive_dir"
     cd "$archive_dir"
+
+    rustc_info=$(rustc -vV)
+    rust_host=$(printf '%s\n' "$rustc_info" | sed -n 's/^host: //p')
+    test -n "$rust_host"
+    case "$rust_host" in
+        *-windows-*) peer_name=http_interop.exe ;;
+        *) peer_name=http_interop ;;
+    esac
     export CARGO_TARGET_DIR="$PWD/implementations/rust/target"
-    unset POEM_RUST_PEER
 
     npm_cache=${npm_cache:-$(npm config get cache)}
     npm --prefix implementations/typescript ci --offline --ignore-scripts --no-audit --no-fund --cache "$npm_cache"
     npm --prefix implementations/typescript test
     cargo fmt --manifest-path implementations/rust/Cargo.toml --check
-    cargo test --locked --offline --manifest-path implementations/rust/Cargo.toml
-    cargo clippy --locked --offline --manifest-path implementations/rust/Cargo.toml --all-targets -- -D warnings
-    cargo build --locked --offline --manifest-path implementations/rust/Cargo.toml --example http_interop
-    node --test tests/http-interop.test.mjs
+    cargo test --locked --offline --target "$rust_host" --manifest-path implementations/rust/Cargo.toml
+    cargo clippy --locked --offline --target "$rust_host" --manifest-path implementations/rust/Cargo.toml --all-targets -- -D warnings
+    cargo build --locked --offline --target "$rust_host" --manifest-path implementations/rust/Cargo.toml --example http_interop
+    POEM_RUST_PEER="$CARGO_TARGET_DIR/$rust_host/debug/examples/$peer_name" node --test tests/http-interop.test.mjs
 )
 ```
 
