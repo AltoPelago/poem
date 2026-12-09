@@ -42,8 +42,11 @@ enum Expectation {
 struct ExpectedMessage {
     policy: String,
     role: String,
+    #[serde(default, deserialize_with = "optional_field")]
     interaction_id: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
     body: Option<Vec<ExpectedRecord>>,
+    #[serde(default, deserialize_with = "optional_field")]
     error_id: Option<String>,
 }
 
@@ -59,7 +62,17 @@ struct ExpectedRecord {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExpectedRejection {
     reason: String,
+    #[serde(default, deserialize_with = "optional_field")]
     interaction_id: Option<String>,
+}
+
+// The defaults handle missing keys. Present keys must carry a typed value.
+fn optional_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 fn vector_dir() -> PathBuf {
@@ -157,6 +170,29 @@ fn rejected_vectors_match_reason_and_disclosure_scope() {
         }
     }
     assert!(checked > 0, "manifest must contain rejection vectors");
+}
+
+#[test]
+fn omitted_decoder_fields_cannot_be_replaced_by_null() {
+    let data: Value =
+        serde_json::from_slice(&fixture_bytes("manifest.json")).expect("read manifest JSON");
+    for (file, object, field) in [
+        ("read-missing-metadata.telex", "rejection", "interactionId"),
+        ("one-way-request.telex", "message", "interactionId"),
+        ("read-request.telex", "message", "errorId"),
+        ("read-invalid-metadata-error.telex", "message", "body"),
+    ] {
+        let mut expected = data["files"][file]["decoder"].clone();
+        assert!(serde_json::from_value::<Expectation>(expected.clone()).is_ok());
+        let object = expected[object]
+            .as_object_mut()
+            .expect("decoder expectation");
+        assert!(object.insert(field.into(), Value::Null).is_none());
+        assert!(
+            serde_json::from_value::<Expectation>(expected).is_err(),
+            "{file}: {field}"
+        );
+    }
 }
 
 // Build the golden messages from the manifest's logical values, without parsing
