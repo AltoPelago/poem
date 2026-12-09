@@ -59,6 +59,7 @@ Run from the repository root with the above toolchains, populated npm and Cargo 
   esac
   cleanup() {
       result=$?
+      trap '' HUP INT TERM
       if ! (cd / && rm -rf -- "$archive_dir") && [ "$result" -eq 0 ]; then
           result=1
       fi
