@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { before, describe, test } from 'node:test';
 
 import {
     checkRustWebSocketPeer, openEndpoint, openQueueEndpoint, rawClient, rawListener,
 } from './support/websocket-interop.mjs';
+import { vectors } from './support/websocket-vectors.mjs';
 
 const languages = ['TypeScript', 'Rust'];
 const options = { timeout: 20_000 };
@@ -13,8 +13,13 @@ const secondId = '75eca596-4268-43eb-8c48-55ca3a12a950';
 const thirdId = 'ee8b7e71-e35a-46b0-a0af-a6b1a2c4e33d';
 const fourthId = 'a48f5dbb-6f02-4bb0-8f3c-6f977750a51f';
 const fifthId = 'e4a65152-6195-453b-a685-fd0443d16d18';
-const fixture = name => readFile(new URL('../vectors/http/' + name + '.telex', import.meta.url), 'utf8');
-const [oneWay, read, terminal] = await Promise.all([fixture('one-way-request'), fixture('read-request'), fixture('read-response')]);
+const noId = vectors['http/one-way-request.telex'];
+const oneWay = vectors['websocket/one-way-request.telex'].toString('utf8');
+const read = vectors['http/read-request.telex'].toString('utf8');
+const terminal = vectors['http/read-response.telex'].toString('utf8');
+const acceptedAck = vectors['websocket/handoff-accepted.txt'].toString('utf8');
+const fullAck = vectors['websocket/handoff-full.txt'].toString('utf8');
+const trailingLfAck = vectors['websocket/handoff-full-trailing-lf.txt'].toString('utf8');
 const handedOff = { kind: 'handed-off' };
 const full = { kind: 'rejected', reason: 'full' };
 const lost = { kind: 'unknown', reason: 'transport' };
@@ -91,7 +96,7 @@ for (const listenerLanguage of languages) {
     test(listenerLanguage + ' queue ignores invalid, replayed and incomplete initiations', options, async t => {
         const queue = await openQueueEndpoint(t, listenerLanguage, 1);
         const wire = await rawClient(t, queue.port);
-        await wire.send(Buffer.from(oneWay));
+        await wire.send(noId);
         await wire.send(Buffer.from(read));
         await wire.send(initiation(secondId, 'wrong-body').toString().replace('path=$.message', 'path=$.key'), { binary: true });
         await wire.send(initiation(thirdId, 'wrong-projection').toString().replace('projection=aeon.document.v1', 'projection=wrong'), { binary: true });
@@ -152,7 +157,7 @@ for (const listenerLanguage of languages) {
         await wire.send(ack(thirdId, 'full'));
         await wire.send(Buffer.from(terminal));
         await wire.send(Buffer.from(ack(firstId, 'full')));
-        await wire.send(ack(firstId, 'full') + '\n');
+        await wire.send(trailingLfAck);
         await wire.send(ack(fifthId, 'full'));
         await wire.send(ack(secondId, 'full'));
         assert.deepEqual(await second.result(), full);
@@ -175,12 +180,11 @@ for (const listenerLanguage of languages) {
 }
 
 function initiation(id, message) {
-    return Buffer.from(oneWay.replace('\npath=$.message', '\nheader=$.["aeon:poem"].interaction\nkind=StringLiteral\nvalue='
-        + id + '\n\npath=$.message').replace('value=café\n', 'value=' + message + '\n'));
+    return Buffer.from(oneWay.replace(firstId, id).replace('value=café\n', 'value=' + message + '\n'));
 }
 
 function ack(id, status) {
-    return 'poem.handoff.v1 ' + id + ' ' + status;
+    return (status === 'accepted' ? acceptedAck : fullAck).replace(firstId, id);
 }
 
 async function expectAck(wire, id, status) {

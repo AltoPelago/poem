@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { before, describe, test } from 'node:test';
@@ -8,6 +7,7 @@ import { before, describe, test } from 'node:test';
 import {
     checkRustWebSocketPeer, openEndpoint, rawClient, rawListener, readPeerLines,
 } from './support/websocket-interop.mjs';
+import { vectors } from './support/websocket-vectors.mjs';
 
 const languages = ['TypeScript', 'Rust'];
 const options = { timeout: 25_000 };
@@ -15,10 +15,10 @@ const fixtureId = '574f9552-ccce-4611-a742-5adaed4acb9f';
 const secondId = '75eca596-4268-43eb-8c48-55ca3a12a950';
 const lossId = 'ee8b7e71-e35a-46b0-a0af-a6b1a2c4e33d';
 const otherId = 'a48f5dbb-6f02-4bb0-8f3c-6f977750a51f';
-const fixture = name => readFile(new URL('../vectors/http/' + name + '.telex', import.meta.url), 'utf8');
-const [readFixture, replyFixture, errorFixture, oneWayFixture] = await Promise.all([
-    fixture('read-request'), fixture('read-response'), fixture('read-invalid-metadata-error'), fixture('one-way-request'),
-]);
+const readFixture = vectors['http/read-request.telex'].toString('utf8');
+const replyFixture = vectors['http/read-response.telex'].toString('utf8');
+const errorFixture = vectors['http/read-invalid-metadata-error.telex'].toString('utf8');
+const oneWayFixture = vectors['http/one-way-request.telex'];
 const readBytes = (id, key) => Buffer.from(readFixture.replace(fixtureId, id).replace('value=welcome\n', 'value=' + key + '\n'));
 const replyBytes = (id, value) => Buffer.from(replyFixture.replace(fixtureId, id).replace('value=café\n', 'value=' + value + '\n'));
 const application = value => ({ kind: 'application', body: [{ path: '$.value', kind: 'StringLiteral', value }] });
@@ -134,7 +134,7 @@ for (const language of languages) {
             await wire.send(Buffer.from(wrongPolicy));
             const wrongInitiation = readBytes(otherId, 'wrong-policy').toString().replace('poem.single.v1', 'poem.oneway.v1');
             await wire.send(Buffer.from(wrongInitiation));
-            await wire.send(Buffer.from(oneWayFixture));
+            await wire.send(oneWayFixture);
 
             const input = readBytes(fixtureId, 'welcome');
             await wire.send(input.subarray(0, 80), { fin: false });

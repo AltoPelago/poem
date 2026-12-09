@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,6 +8,7 @@ import { before, describe, test } from 'node:test';
 import {
     checkRustWebSocketPeer, openCounterEndpoint, openEndpoint, rawClient, rawListener,
 } from './support/websocket-interop.mjs';
+import { vectors } from './support/websocket-vectors.mjs';
 
 const languages = ['TypeScript', 'Rust'];
 const options = { timeout: 25_000 };
@@ -16,10 +17,10 @@ const secondId = '75eca596-4268-43eb-8c48-55ca3a12a950';
 const markerId = 'ee8b7e71-e35a-46b0-a0af-a6b1a2c4e33d';
 const rejectedId = 'a48f5dbb-6f02-4bb0-8f3c-6f977750a51f';
 const unfinishedId = 'e4a65152-6195-453b-a685-fd0443d16d18';
-const fixture = name => readFile(new URL('../vectors/http/' + name + '.telex', import.meta.url));
-const [increment, committed, readRequest, readResponse] = await Promise.all([
-    fixture('increment-request'), fixture('increment-committed-response'), fixture('read-request'), fixture('read-response'),
-]);
+const increment = vectors['http/increment-request.telex'];
+const committed = vectors['http/increment-committed-response.telex'];
+const readRequest = vectors['http/read-request.telex'];
+const readResponse = vectors['http/read-response.telex'];
 const field = (path, kind, value) => ({ path, kind, value });
 const text = (path, value) => field(path, 'StringLiteral', value);
 const application = (...body) => ({ kind: 'application', body });
