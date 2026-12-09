@@ -25,6 +25,8 @@ use crate::{
     read_service::{invalid_read, read_key, read_result},
 };
 
+use super::upgrade::WireBudget;
+
 const MAX_PENDING: usize = 16;
 const MAX_HISTORY: usize = 256;
 // Three queued payloads plus the frame being written fit within four Telex body limits.
@@ -216,6 +218,7 @@ impl Session {
     pub(super) async fn run<S>(
         mut self,
         socket: WebSocketStream<S>,
+        wire_budget: WireBudget,
         mut listener: Option<watch::Receiver<bool>>,
     ) where
         S: AsyncRead + AsyncWrite + Unpin,
@@ -243,7 +246,12 @@ impl Session {
                     event = async {
                         tokio::select! {
                             read = self.commands.recv() => Event::Command(read),
-                            frame = receive.next() => Event::Frame(frame),
+                            frame = receive.next() => {
+                                if matches!(frame, Some(Ok(Frame::Binary(_) | Frame::Text(_)))) {
+                                    wire_budget.complete_message();
+                                }
+                                Event::Frame(frame)
+                            },
                             Some(done) = self.lookups.next() => Event::Lookup(done),
                             _ = wake_at(next_deadline) => Event::Expired,
                         }

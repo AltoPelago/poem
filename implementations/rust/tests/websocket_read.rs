@@ -9,7 +9,7 @@ use poem_http_experiment::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot},
     task::JoinHandle,
     time::timeout,
@@ -19,9 +19,13 @@ use tokio_tungstenite::{
     tungstenite::{
         Message,
         client::IntoClientRequest,
-        protocol::frame::{
-            Frame,
-            coding::{Data, OpCode},
+        handshake::derive_accept_key,
+        protocol::{
+            Role,
+            frame::{
+                Frame,
+                coding::{Data, OpCode},
+            },
         },
     },
 };
@@ -414,6 +418,95 @@ async fn validates_upgrade_and_message_limits_before_read_dispatch() {
 }
 
 #[tokio::test]
+async fn listener_accepts_connection_options_across_lists_and_fields() {
+    let mut listener = websocket::listen(|_| async { Some("café".into()) })
+        .await
+        .unwrap();
+    let port = listener.local_addr().port();
+    for options in [
+        "Connection: Upgrade",
+        "Connection: keep-alive,\tUpgrade",
+        "Connection: keep-alive\r\nConnection: Upgrade",
+        "Connection: keep-alive",
+    ] {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let request = upgrade_request(port, "/poem", SUBPROTOCOL, "13")
+            .replace("Connection: Upgrade", options);
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let head = read_head(&mut stream).await;
+        if options == "Connection: keep-alive" {
+            assert!(head.starts_with("HTTP/1.1 400 "), "{head}");
+            continue;
+        }
+        assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+        let peer = accepted(&mut listener).await;
+        let mut wire = WebSocketStream::from_raw_socket(stream, Role::Client, None).await;
+        wire.send(binary(READ)).await.unwrap();
+        assert_eq!(receive(&mut wire).await, binary(TERMINAL));
+        drop(wire);
+        timeout(CHECK, peer.closed()).await.unwrap();
+    }
+    listener.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn connector_validates_upgrade_and_preserves_the_switched_stream() {
+    for (version, options, match_key, valid) in [
+        ("1.1", "Connection: keep-alive,\tUpgrade", true, true),
+        (
+            "1.1",
+            "Connection: keep-alive\r\nConnection: Upgrade",
+            true,
+            true,
+        ),
+        ("1.1", "Connection: keep-alive", true, false),
+        ("1.1", "Connection: Upgrade", false, false),
+        ("1.0", "Connection: Upgrade", true, false),
+    ] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let remote = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let head = read_head(&mut stream).await;
+            let key = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("sec-websocket-key")
+                        .then(|| value.trim())
+                })
+                .unwrap();
+            let accept = if match_key {
+                derive_accept_key(key.as_bytes())
+            } else {
+                derive_accept_key(b"different nonce")
+            };
+            let response = format!(
+                "HTTP/{version} 101 Switching Protocols\r\n{options}\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            if valid {
+                let mut wire = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
+                assert_eq!(receive(&mut wire).await, binary(READ));
+                wire.send(binary(TERMINAL)).await.unwrap();
+            }
+        });
+        let peer = websocket::connect(port, |_| async { None }).await;
+        if valid {
+            let outcome = peer
+                .unwrap()
+                .read_with_id("welcome", DEFAULT_DEADLINE, FIXTURE_ID.parse().unwrap())
+                .await
+                .unwrap();
+            assert_application(outcome, "$.value", "café");
+        } else {
+            assert_eq!(peer.err().unwrap().kind(), std::io::ErrorKind::InvalidData);
+        }
+        timeout(CHECK, remote).await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn application_failures_preserve_the_http_sample_read_contract() {
     let mut listener = websocket::listen(|_| async { None }).await.unwrap();
     let client = websocket::connect(listener.local_addr().port(), |_| async { None })
@@ -539,9 +632,7 @@ fn assert_application(outcome: ReadOutcome, path: &str, value: &str) {
 
 async fn handshake(port: u16, path: &str, protocol: &str, version: &str) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let head = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: {protocol}\r\nSec-WebSocket-Version: {version}\r\n\r\n"
-    );
+    let head = upgrade_request(port, path, protocol, version);
     stream.write_all(head.as_bytes()).await.unwrap();
     let mut bytes = Vec::new();
     timeout(CHECK, stream.read_to_end(&mut bytes))
@@ -549,4 +640,23 @@ async fn handshake(port: u16, path: &str, protocol: &str, version: &str) -> Stri
         .unwrap()
         .unwrap();
     String::from_utf8(bytes).unwrap()
+}
+
+fn upgrade_request(port: u16, path: &str, protocol: &str, version: &str) -> String {
+    format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: {protocol}\r\nSec-WebSocket-Version: {version}\r\n\r\n"
+    )
+}
+
+async fn read_head(stream: &mut TcpStream) -> String {
+    timeout(CHECK, async {
+        let mut head = Vec::new();
+        while head.len() < 4096 && !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        assert!(head.ends_with(b"\r\n\r\n"));
+        String::from_utf8(head).unwrap()
+    })
+    .await
+    .unwrap()
 }

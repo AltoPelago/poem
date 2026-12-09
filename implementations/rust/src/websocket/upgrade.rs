@@ -2,6 +2,10 @@ use std::{
     convert::Infallible,
     io,
     pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::{Context, Poll, ready},
 };
 
@@ -9,11 +13,12 @@ use http_body_util::Empty;
 use hyper::{
     HeaderMap, Request, Response, StatusCode, Version,
     body::{Bytes, Incoming},
+    client::conn::http1 as http_client,
     header::{
-        CONNECTION, HOST, HeaderName, HeaderValue, SEC_WEBSOCKET_EXTENSIONS, SEC_WEBSOCKET_KEY,
-        SEC_WEBSOCKET_PROTOCOL, SEC_WEBSOCKET_VERSION, UPGRADE,
+        CONNECTION, HOST, HeaderName, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_EXTENSIONS,
+        SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_PROTOCOL, SEC_WEBSOCKET_VERSION, UPGRADE,
     },
-    server::conn::http1,
+    server::conn::http1 as http_server,
     service::service_fn,
     upgrade::{OnUpgrade, Upgraded},
 };
@@ -24,10 +29,9 @@ use tokio::{
     sync::oneshot,
 };
 use tokio_tungstenite::{
-    WebSocketStream, client_async_with_config,
+    WebSocketStream,
     tungstenite::{
-        client::IntoClientRequest,
-        handshake::server::create_response_with_body,
+        handshake::{client::generate_key, derive_accept_key, server::create_response_with_body},
         protocol::{Role, WebSocketConfig},
     },
 };
@@ -36,57 +40,75 @@ use super::{DEFAULT_DEADLINE, HOST_IP, PATH, SUBPROTOCOL};
 use crate::MAX_BODY_BYTES;
 
 const MAX_HEAD_BYTES: usize = 4096;
+const MAX_FRAME_READ: usize = 4096;
+const MAX_WIRE_INTERVAL: usize = 2 * MAX_BODY_BYTES;
 const MAX_WRITE_BYTES: usize = 65_536;
 const PROTOCOL_VERSION: &str = "13";
 type Reply = Response<Empty<Bytes>>;
+pub(super) type Socket = WebSocketStream<WireStream<TokioIo<Upgraded>>>;
 
 fn config() -> WebSocketConfig {
     WebSocketConfig::default()
-        .read_buffer_size(MAX_HEAD_BYTES)
+        .read_buffer_size(MAX_FRAME_READ)
         .write_buffer_size(0)
         .max_write_buffer_size(MAX_WRITE_BYTES)
         .max_message_size(Some(MAX_BODY_BYTES))
         .max_frame_size(Some(MAX_BODY_BYTES))
 }
 
-pub(super) async fn connect(port: u16) -> io::Result<WebSocketStream<ClientStream>> {
-    let mut request = format!("ws://{HOST_IP}:{port}{PATH}")
-        .into_client_request()
-        .map_err(invalid_handshake)?;
-    request.headers_mut().insert(
-        SEC_WEBSOCKET_PROTOCOL,
-        HeaderValue::from_static(SUBPROTOCOL),
-    );
-
-    let stream = TcpStream::connect((HOST_IP, port)).await?;
-    let stream = ClientStream {
-        stream,
-        remaining: Some(MAX_HEAD_BYTES),
-    };
-    let (mut socket, response) = client_async_with_config(request, stream, Some(config()))
+pub(super) async fn connect(port: u16) -> io::Result<(Socket, WireBudget)> {
+    let tcp = TcpStream::connect((HOST_IP, port)).await?;
+    let (mut sender, connection) = http_client::Builder::new()
+        .max_header_size(MAX_HEAD_BYTES)
+        .handshake(TokioIo::new(tcp))
         .await
         .map_err(invalid_handshake)?;
-    if response.version() != Version::HTTP_11
-        || !exact_header(response.headers(), SEC_WEBSOCKET_PROTOCOL, SUBPROTOCOL)
-        || response.headers().contains_key(SEC_WEBSOCKET_EXTENSIONS)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "unsupported WebSocket upgrade",
-        ));
-    }
-    socket.get_mut().remaining = None;
-    Ok(socket)
+    let key = generate_key();
+    let accept = derive_accept_key(key.as_bytes());
+    let request = Request::get(PATH)
+        .version(Version::HTTP_11)
+        .header(HOST, format!("{HOST_IP}:{port}"))
+        .header(CONNECTION, "Upgrade")
+        .header(UPGRADE, "websocket")
+        .header(SEC_WEBSOCKET_VERSION, PROTOCOL_VERSION)
+        .header(SEC_WEBSOCKET_KEY, key)
+        .header(SEC_WEBSOCKET_PROTOCOL, SUBPROTOCOL)
+        .body(Empty::<Bytes>::new())
+        .map_err(invalid_handshake)?;
+
+    let receive_upgrade = async {
+        let mut response = sender
+            .send_request(request)
+            .await
+            .map_err(invalid_handshake)?;
+        let headers = response.headers();
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS
+            || response.version() != Version::HTTP_11
+            || !exact_header(headers, SEC_WEBSOCKET_ACCEPT, &accept)
+            || !exact_header(headers, SEC_WEBSOCKET_PROTOCOL, SUBPROTOCOL)
+            || !upgrade_headers(headers)
+            || headers.contains_key(SEC_WEBSOCKET_EXTENSIONS)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unsupported WebSocket upgrade",
+            ));
+        }
+        hyper::upgrade::on(&mut response)
+            .await
+            .map_err(invalid_handshake)
+    };
+    let (upgraded, ()) = tokio::try_join!(receive_upgrade, async {
+        connection.with_upgrades().await.map_err(invalid_handshake)
+    })?;
+    Ok(open_socket(upgraded, Role::Client).await)
 }
 
-pub(super) async fn accept(
-    stream: TcpStream,
-    port: u16,
-) -> io::Result<WebSocketStream<TokioIo<Upgraded>>> {
+pub(super) async fn accept(stream: TcpStream, port: u16) -> io::Result<(Socket, WireBudget)> {
     let host = format!("{HOST_IP}:{port}");
     let (send, receive) = oneshot::channel();
     let send = std::sync::Mutex::new(Some(send));
-    http1::Builder::new()
+    http_server::Builder::new()
         .keep_alive(false)
         .max_header_size(MAX_HEAD_BYTES)
         .timer(TokioTimer::new())
@@ -94,7 +116,7 @@ pub(super) async fn accept(
         .serve_connection(
             TokioIo::new(stream),
             service_fn(|mut request| {
-                let reply = upgrade_response(&request, &host);
+                let reply = upgrade_response(&mut request, &host);
                 if reply.status() == StatusCode::SWITCHING_PROTOCOLS
                     && let Some(send) = send.lock().expect("upgrade sender").take()
                 {
@@ -109,13 +131,22 @@ pub(super) async fn accept(
 
     let upgrade: OnUpgrade = receive.await.map_err(invalid_handshake)?;
     let upgraded = upgrade.await.map_err(invalid_handshake)?;
-    Ok(
-        WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config()))
-            .await,
+    Ok(open_socket(upgraded, Role::Server).await)
+}
+
+async fn open_socket(upgraded: Upgraded, role: Role) -> (Socket, WireBudget) {
+    let budget = WireBudget(Arc::new(AtomicUsize::new(MAX_WIRE_INTERVAL)));
+    let stream = WireStream {
+        inner: TokioIo::new(upgraded),
+        budget: budget.clone(),
+    };
+    (
+        WebSocketStream::from_raw_socket(stream, role, Some(config())).await,
+        budget,
     )
 }
 
-fn upgrade_response(request: &Request<Incoming>, host: &str) -> Reply {
+fn upgrade_response(request: &mut Request<Incoming>, host: &str) -> Reply {
     let headers = request.headers();
     if request.uri().scheme().is_some()
         || request.uri().authority().is_some()
@@ -127,6 +158,7 @@ fn upgrade_response(request: &Request<Incoming>, host: &str) -> Reply {
         return empty(StatusCode::NOT_FOUND);
     }
     if request.version() != Version::HTTP_11
+        || !upgrade_headers(headers)
         || !exact_header(headers, HOST, host)
         || !exact_header(headers, SEC_WEBSOCKET_PROTOCOL, SUBPROTOCOL)
         || headers.get_all(SEC_WEBSOCKET_KEY).iter().count() != 1
@@ -148,6 +180,11 @@ fn upgrade_response(request: &Request<Incoming>, host: &str) -> Reply {
         );
         return reply;
     }
+    // The provider's response helper expects Upgrade in the first Connection field.
+    // Hyper has already parsed the original request and the token list was checked above.
+    request
+        .headers_mut()
+        .insert(CONNECTION, HeaderValue::from_static("Upgrade"));
     match create_response_with_body(request, Empty::new) {
         Ok(mut response) => {
             response.headers_mut().insert(
@@ -158,6 +195,20 @@ fn upgrade_response(request: &Request<Incoming>, host: &str) -> Reply {
         }
         Err(_) => empty(StatusCode::BAD_REQUEST),
     }
+}
+
+fn upgrade_headers(headers: &HeaderMap) -> bool {
+    let mut upgrade = headers.get_all(UPGRADE).iter();
+    upgrade
+        .next()
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"))
+        && upgrade.next().is_none()
+        && headers
+            .get_all(CONNECTION)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|token| token.trim_ascii().eq_ignore_ascii_case("Upgrade"))
 }
 
 fn exact_header(headers: &HeaderMap, name: HeaderName, expected: &str) -> bool {
@@ -178,53 +229,91 @@ fn invalid_handshake(error: impl Into<Box<dyn std::error::Error + Send + Sync>>)
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-// Tungstenite validates client handshakes and retains any body bytes already read with the 101.
-pub(super) struct ClientStream {
-    stream: TcpStream,
-    remaining: Option<usize>,
+/// Counts fresh wire bytes until the provider emits a complete binary or text message.
+#[derive(Clone)]
+pub(super) struct WireBudget(Arc<AtomicUsize>);
+
+impl WireBudget {
+    pub(super) fn complete_message(&self) {
+        self.0.store(MAX_WIRE_INTERVAL, Ordering::Relaxed);
+    }
 }
 
-impl AsyncRead for ClientStream {
+pub(super) struct WireStream<S> {
+    inner: S,
+    budget: WireBudget,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for WireStream<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         out: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let Some(remaining) = self.remaining else {
-            return Pin::new(&mut self.stream).poll_read(cx, out);
-        };
         if out.remaining() == 0 {
             return Poll::Ready(Ok(()));
         }
+        let remaining = self.budget.0.load(Ordering::Relaxed);
         if remaining == 0 {
             return Poll::Ready(Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "WebSocket upgrade headers exceed 4 KiB",
+                "WebSocket wire-byte allowance exhausted",
             )));
         }
-        let mut capped = ReadBuf::new(out.initialize_unfilled_to(remaining.min(out.remaining())));
-        ready!(Pin::new(&mut self.stream).poll_read(cx, &mut capped))?;
+        // Bound provider read-ahead as well as the bytes spent before message completion.
+        let limit = remaining.min(out.remaining()).min(MAX_FRAME_READ);
+        let mut capped = ReadBuf::new(out.initialize_unfilled_to(limit));
+        ready!(Pin::new(&mut self.inner).poll_read(cx, &mut capped))?;
         let len = capped.filled().len();
         out.advance(len);
-        self.remaining = Some(remaining - len);
+        self.budget.0.fetch_sub(len, Ordering::Relaxed);
         Poll::Ready(Ok(()))
     }
 }
 
-impl AsyncWrite for ClientStream {
+impl<S: AsyncWrite + Unpin> AsyncWrite for WireStream<S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(cx, data)
+        Pin::new(&mut self.inner).poll_write(cx, data)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_flush(cx)
+        Pin::new(&mut self.inner).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_shutdown(cx)
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+
+    #[tokio::test]
+    async fn wire_allowance_stops_input_until_a_complete_message_resets_it() {
+        let (mut source, inner) = duplex(64);
+        let budget = WireBudget(Arc::new(AtomicUsize::new(5)));
+        let mut stream = WireStream {
+            inner,
+            budget: budget.clone(),
+        };
+        source.write_all(b"firstsecond").await.unwrap();
+
+        let mut bytes = [0; 32];
+        assert_eq!(stream.read(&mut bytes).await.unwrap(), 5);
+        assert_eq!(&bytes[..5], b"first");
+        assert_eq!(
+            stream.read(&mut bytes).await.unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        budget.complete_message();
+        assert_eq!(stream.read(&mut bytes).await.unwrap(), 6);
+        assert_eq!(&bytes[..6], b"second");
     }
 }

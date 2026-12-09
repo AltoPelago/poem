@@ -71,12 +71,12 @@ where
     F: Fn(String) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Option<String>> + Send + 'static,
 {
-    let socket = timeout(DEFAULT_DEADLINE, upgrade::connect(port)).await??;
+    let (socket, wire_budget) = timeout(DEFAULT_DEADLINE, upgrade::connect(port)).await??;
     let (peer, session) = session::Session::new(
         session::lookup(lookup),
         Arc::new(Semaphore::new(MAX_LOOKUPS)),
     );
-    tokio::spawn(session.run(socket, None));
+    tokio::spawn(session.run(socket, wire_budget, None));
     Ok(peer)
 }
 
@@ -126,7 +126,7 @@ async fn serve(
                 let (lookup, budget, accepted) = (lookup.clone(), budget.clone(), accepted.clone());
                 connections.spawn(async move {
                     let _slot = slot;
-                    let socket = tokio::select! {
+                    let (socket, wire_budget) = tokio::select! {
                         biased;
                         _ = session::stopping(&mut stopping) => return,
                         result = timeout(DEFAULT_DEADLINE, upgrade::accept(stream, port)) => {
@@ -136,7 +136,7 @@ async fn serve(
                     };
                     let (peer, session) = session::Session::new(lookup, budget);
                     if accepted.try_send(peer).is_ok() {
-                        session.run(socket, Some(stopping)).await;
+                        session.run(socket, wire_budget, Some(stopping)).await;
                     }
                 });
             }
