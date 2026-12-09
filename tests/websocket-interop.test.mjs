@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { createConnection } from 'node:net';
+import { PassThrough } from 'node:stream';
 import { before, describe, test } from 'node:test';
 
 import {
-    checkRustWebSocketPeer, openEndpoint, rawClient, rawListener,
+    checkRustWebSocketPeer, openEndpoint, rawClient, rawListener, readPeerLines,
 } from './support/websocket-interop.mjs';
 
 const languages = ['TypeScript', 'Rust'];
@@ -65,41 +68,41 @@ for (const listenerLanguage of languages) {
 
             test('disconnect ends both live reads and reconnect isolates reused IDs', options, async t => {
                 const listener = await openEndpoint(t, listenerLanguage);
-                const old = await openEndpoint(t, connectorLanguage, listener.port);
+                const connector = await openEndpoint(t, connectorLanguage, listener.port);
                 await listener.accepted(1);
                 const reads = [
-                    old.read(1, 'old-listener', lossId),
+                    connector.read(1, 'old-listener', lossId),
                     listener.read(1, 'old-connector', lossId),
                 ];
-                await Promise.all([listener.lookup('old-listener'), old.lookup('old-connector')]);
+                await Promise.all([listener.lookup('old-listener'), connector.lookup('old-connector')]);
 
-                await old.close(1);
+                await connector.close(1);
                 await listener.closed(1);
                 assert.deepEqual(await Promise.all(reads.map(read => read.result())), [lost, lost]);
                 assert.deepEqual(listener.connections(), [1]);
 
-                const fresh = await openEndpoint(t, connectorLanguage, listener.port);
+                await connector.reconnect(2);
                 await listener.accepted(2);
-                const atListener = fresh.read(1, 'new-listener', lossId);
+                const atListener = connector.read(2, 'new-listener', lossId);
                 const atConnector = listener.read(2, 'new-connector', lossId);
-                await Promise.all([listener.lookup('new-listener'), fresh.lookup('new-connector')]);
+                await Promise.all([listener.lookup('new-listener'), connector.lookup('new-connector')]);
 
                 await listener.release('old-listener', 'old listener result');
-                await old.release('old-connector', 'old connector result');
+                await connector.release('old-connector', 'old connector result');
                 assert.equal(atListener.settled, false);
                 assert.equal(atConnector.settled, false);
 
                 await listener.release('new-listener', 'new listener result');
-                await fresh.release('new-connector', 'new connector result');
+                await connector.release('new-connector', 'new connector result');
                 assert.deepEqual(await atListener.result(), application('new listener result'));
                 assert.deepEqual(await atConnector.result(), application('new connector result'));
 
-                await fresh.close(1);
+                await connector.close(2);
                 await listener.closed(2);
                 assert.deepEqual(listener.connections(), [1, 2]);
                 assert.deepEqual(listener.lookups(), ['old-listener', 'new-listener']);
-                assert.deepEqual(old.lookups(), ['old-connector']);
-                assert.deepEqual(fresh.lookups(), ['new-connector']);
+                assert.deepEqual(connector.lookups(), ['old-connector', 'new-connector']);
+                assert.deepEqual(connector.connections(), [1, 2]);
             });
         });
     }
@@ -129,6 +132,8 @@ for (const language of languages) {
             await wire.send(replyBytes(fixtureId, 'wrong mode').toString());
             const wrongPolicy = replyBytes(fixtureId, 'wrong policy').toString().replace('poem.single.v1', 'poem.oneway.v1');
             await wire.send(Buffer.from(wrongPolicy));
+            const wrongInitiation = readBytes(otherId, 'wrong-policy').toString().replace('poem.single.v1', 'poem.oneway.v1');
+            await wire.send(Buffer.from(wrongInitiation));
             await wire.send(Buffer.from(oneWayFixture));
 
             const input = readBytes(fixtureId, 'welcome');
@@ -152,7 +157,7 @@ for (const language of languages) {
 
             const pending = endpoint.read(1, 'lost', lossId);
             assert.deepEqual(await wire.receive(), readBytes(lossId, 'lost'));
-            await wire.send(readBytes(secondId, 'incomplete').subarray(0, 80), { fin: false });
+            await wire.send(readBytes(secondId, 'incomplete'), { fin: false });
             await wire.ping(Buffer.from('truncated input'));
             wire.terminate();
             await endpoint.closed(1);
@@ -161,6 +166,36 @@ for (const language of languages) {
         });
     }
 }
+
+test('the harness bounds an incomplete event before the next line break', () => {
+    const stream = new PassThrough();
+    const received = [];
+    const failures = [];
+    readPeerLines(stream, line => received.push(line), error => failures.push(error));
+    stream.write(Buffer.from('fir'));
+    stream.write(Buffer.from('st\nsecond\n'));
+    assert.deepEqual(received, ['first', 'second']);
+    stream.write(Buffer.alloc(32_768, 97));
+    assert.deepEqual(failures, []);
+    stream.write(Buffer.from('a'));
+    assert.match(failures[0]?.message ?? '', /bounded peer event/);
+    assert.deepEqual(received, ['first', 'second']);
+    stream.end();
+});
+
+test('the scripted listener closes a socket before a stalled upgrade completes', options, async t => {
+    const server = await rawListener(t);
+    const client = createConnection({ host: '127.0.0.1', port: server.port });
+    t.after(() => client.destroy());
+    const errors = [];
+    client.on('error', error => errors.push(error));
+    const closed = new Promise(resolve => client.once('close', resolve));
+    await once(client, 'connect');
+    client.write('GET /poem HTTP/1.1\r\nHost: 127.0.0.1');
+    await server.stop();
+    await closed;
+    assert.ok(errors.every(error => error.code === 'ECONNRESET'));
+});
 
 async function openRawPair(t, language, role) {
     if (role === 'listener') {

@@ -5,7 +5,7 @@ import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -16,6 +16,7 @@ const require = createRequire(new URL('../../implementations/typescript/package.
 const { WebSocket, WebSocketServer } = require('ws');
 const IO_MS = 7_000;
 const MAX_EVENTS = 64;
+const MAX_EVENT_BYTES = 32_768;
 const HOST = '127.0.0.1';
 const executable = process.platform === 'win32' ? 'websocket_interop.exe' : 'websocket_interop';
 const rust = resolve(process.env.POEM_RUST_WS_PEER ?? fileURLToPath(
@@ -99,6 +100,10 @@ export async function openEndpoint(t, language, port) {
             binding.command({ command: 'release', key, value: value ?? null });
             return event('released', { key });
         },
+        reconnect(peer) {
+            binding.command({ command: 'reconnect' });
+            return event('peer', { peer });
+        },
         close(peer) {
             binding.command({ command: 'close', peer });
             return event('closed', { peer });
@@ -140,14 +145,17 @@ async function startTypeScript(t, port, events) {
         },
     };
     let stop;
+    let connecting;
     if (port === undefined) {
         const server = await listenWebSocketReadServer(lookup, attach, options);
         events.push({ event: 'ready', port: server.port });
         stop = () => server.close();
     } else {
-        const peer = await connectWebSocketReadPeer(port, lookup, options);
-        attach(peer);
-        stop = () => peer.close();
+        attach(await connectWebSocketReadPeer(port, lookup, options));
+        stop = async () => {
+            await connecting;
+            await Promise.all([...peers.values()].map(peer => peer.close()));
+        };
     }
     let stopped;
     const close = () => stopped ??= (async () => {
@@ -165,6 +173,13 @@ async function startTypeScript(t, port, events) {
                 assert.ok(release, 'expected lookup to be waiting');
                 releases.delete(command.key);
                 release(command.value ?? undefined);
+                return;
+            }
+            if (command.command === 'reconnect') {
+                assert.ok(port !== undefined && peers.size === 0 && connecting === undefined, 'expected a closed connector');
+                connecting = connectWebSocketReadPeer(port, lookup, options)
+                    .then(attach, error => events.fail(error))
+                    .finally(() => { connecting = undefined; });
                 return;
             }
             const peer = peers.get(command.peer);
@@ -188,7 +203,6 @@ async function startTypeScript(t, port, events) {
 function startRust(t, port, events) {
     const args = port === undefined ? ['listen'] : ['connect', String(port)];
     const child = spawn(rust, args, { stdio: ['pipe', 'pipe', 'inherit'] });
-    const lines = createInterface({ input: child.stdout });
     let stopping;
     const finished = once(child, 'close');
     void finished.then(([code, signal]) => {
@@ -197,16 +211,12 @@ function startRust(t, port, events) {
         }
     }, error => events.fail(error));
     child.stdin.on('error', error => events.fail(error));
-    lines.on('line', line => {
-        try {
-            assert.ok(line.length <= 32_768, 'bounded peer event');
-            const event = JSON.parse(line);
-            assert.ok(['ready', 'peer', 'lookup', 'released', 'outcome', 'input-error', 'closed'].includes(event.event));
-            events.push(event);
-        } catch (error) {
-            events.fail(error);
-        }
-    });
+    readPeerLines(child.stdout, line => {
+        const event = JSON.parse(line);
+        assert.ok(['ready', 'peer', 'lookup', 'released', 'outcome', 'input-error', 'closed'].includes(event.event));
+        events.push(event);
+        if (events.error) throw events.error;
+    }, error => events.fail(error));
     const stop = () => stopping ??= (async () => {
         child.stdin.end();
         try {
@@ -232,6 +242,43 @@ function startRust(t, port, events) {
     };
 }
 
+// Cap event bytes while scanning the pipe, including unterminated lines.
+export function readPeerLines(stream, line, report) {
+    const buffer = Buffer.alloc(MAX_EVENT_BYTES);
+    const decode = new TextDecoder('utf-8', { fatal: true });
+    let filled = 0;
+    let failed = false;
+    function fail(error) {
+        if (failed) return;
+        failed = true;
+        report(error);
+    }
+    stream.on('data', chunk => {
+        if (failed) return;
+        try {
+            for (let start = 0; start < chunk.length;) {
+                const scanEnd = Math.min(chunk.length, start + buffer.length - filled + 1);
+                const newline = chunk.subarray(start, scanEnd).indexOf(10);
+                const end = newline < 0 ? scanEnd : start + newline;
+                const count = end - start;
+                assert.ok(count <= buffer.length - filled, 'bounded peer event');
+                chunk.copy(buffer, filled, start, end);
+                filled += count;
+                if (newline < 0) break;
+                line(decode.decode(buffer.subarray(0, filled)));
+                filled = 0;
+                start = end + 1;
+            }
+        } catch (error) {
+            fail(error);
+        }
+    });
+    stream.once('end', () => {
+        if (filled !== 0) fail(new Error('incomplete peer event'));
+    });
+    stream.on('error', fail);
+}
+
 export async function rawClient(t, port) {
     const socket = new WebSocket('ws://' + HOST + ':' + port + '/poem', WEBSOCKET_SUBPROTOCOL, {
         handshakeTimeout: IO_MS,
@@ -245,9 +292,15 @@ export async function rawClient(t, port) {
 }
 
 export async function rawListener(t) {
+    const http = createServer();
+    http.maxConnections = 16;
+    const sockets = new Set();
+    http.on('connection', socket => {
+        sockets.add(socket);
+        socket.once('close', () => sockets.delete(socket));
+    });
     const server = new WebSocketServer({
-        host: HOST,
-        port: 0,
+        server: http,
         path: '/poem',
         maxPayload: 16_384,
         perMessageDeflate: false,
@@ -258,12 +311,19 @@ export async function rawListener(t) {
         return wire;
     });
     void accepted.catch(() => {});
-    t.after(async () => {
-        for (const socket of server.clients) socket.terminate();
-        await within(new Promise((done, fail) => server.close(error => error ? fail(error) : done())), 'raw listener close');
-    });
-    await within(once(server, 'listening'), 'raw listener readiness');
-    return { port: server.address().port, accepted: () => within(accepted, 'raw listener accept') };
+    let closing;
+    const stop = () => closing ??= (async () => {
+        const closed = Promise.all([
+            new Promise((done, fail) => http.close(error => error ? fail(error) : done())),
+            new Promise((done, fail) => server.close(error => error ? fail(error) : done())),
+        ]);
+        for (const socket of sockets) socket.destroy();
+        await within(closed, 'raw listener close');
+    })();
+    t.after(stop);
+    http.listen(0, HOST);
+    await within(once(http, 'listening'), 'raw listener readiness');
+    return { port: http.address().port, accepted: () => within(accepted, 'raw listener accept'), stop };
 }
 
 function observeWire(t, socket) {

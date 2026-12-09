@@ -37,6 +37,7 @@ enum Command {
     Close {
         peer: u32,
     },
+    Reconnect,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -53,20 +54,21 @@ async fn main() -> Result<()> {
     let mut tasks = JoinSet::new();
     let mut next = 1;
     let mut input = read_commands();
-    let mut listener = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+    let (mut listener, connect_port) = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [mode] if mode == "listen" => {
-            let listener = websocket::listen(lookup).await?;
+            let listener = websocket::listen(lookup.clone()).await?;
             emit(json!({"event": "ready", "port": listener.local_addr().port()}));
-            Some(listener)
+            (Some(listener), None)
         }
         [mode, port] if mode == "connect" => {
+            let port = port.parse()?;
             attach(
                 &mut peers,
                 &mut tasks,
                 &mut next,
-                websocket::connect(port.parse()?, lookup).await?,
+                websocket::connect(port, lookup.clone()).await?,
             )?;
-            None
+            (None, Some(port))
         }
         _ => return Err(invalid("expected listen or connect <port>").into()),
     };
@@ -92,6 +94,14 @@ async fn main() -> Result<()> {
                     Command::Close { peer } => {
                         let peer = find_peer(&peers, peer)?.clone();
                         tasks.spawn(async move { peer.close().await });
+                    }
+                    Command::Reconnect => {
+                        let port = connect_port.ok_or_else(|| invalid("reconnect requires a connector"))?;
+                        if peers.values().any(|peer| !peer.is_closed()) {
+                            return Err(invalid("close the previous peer before reconnecting").into());
+                        }
+                        let peer = websocket::connect(port, lookup.clone()).await?;
+                        attach(&mut peers, &mut tasks, &mut next, peer)?;
                     }
                 }
             }
