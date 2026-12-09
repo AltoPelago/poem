@@ -25,22 +25,27 @@ The rerun used macOS 26.3.1 (a), build `25D771280a`, on arm64. The TypeScript si
 
 ## Reproduce the rerun
 
-Use Node.js 24.22.2 and Rust 1.93.1. From a clone containing the gate revision, extract a clean copy and run the commands from its root. This run used prepopulated npm and Cargo caches. Set `npm_cache` if your populated npm cache is outside npm's configured location. For a fresh cache, omit `--offline` from the install and Cargo commands to retrieve the locked dependencies.
+Use Node.js 24.22.2 and Rust 1.93.1. Run this block from a clone containing the gate revision. It builds and tests a clean archive using that archive's Rust executable. This run used prepopulated npm and Cargo caches. Set `npm_cache` if your populated npm cache is outside npm's configured location. For a fresh cache, omit `--offline` from the install and Cargo commands to retrieve the locked dependencies.
 
 ```sh
 revision=aa12d40b298e2c5ad4f035f5b34b01bfbc4fbcc7
 archive_dir=$(mktemp -d)
 git archive "$revision" | tar -xf - -C "$archive_dir"
-cd "$archive_dir"
 
-npm_cache=${npm_cache:-$(npm config get cache)}
-npm --prefix implementations/typescript ci --offline --ignore-scripts --no-audit --no-fund --cache "$npm_cache"
-npm --prefix implementations/typescript test
-cargo fmt --manifest-path implementations/rust/Cargo.toml --check
-cargo test --locked --offline --manifest-path implementations/rust/Cargo.toml
-cargo clippy --locked --offline --manifest-path implementations/rust/Cargo.toml --all-targets -- -D warnings
-cargo build --locked --offline --manifest-path implementations/rust/Cargo.toml --example http_interop
-node --test tests/http-interop.test.mjs
+(
+    cd "$archive_dir"
+    export CARGO_TARGET_DIR="$PWD/implementations/rust/target"
+    unset POEM_RUST_PEER
+
+    npm_cache=${npm_cache:-$(npm config get cache)}
+    npm --prefix implementations/typescript ci --offline --ignore-scripts --no-audit --no-fund --cache "$npm_cache"
+    npm --prefix implementations/typescript test
+    cargo fmt --manifest-path implementations/rust/Cargo.toml --check
+    cargo test --locked --offline --manifest-path implementations/rust/Cargo.toml
+    cargo clippy --locked --offline --manifest-path implementations/rust/Cargo.toml --all-targets -- -D warnings
+    cargo build --locked --offline --manifest-path implementations/rust/Cargo.toml --example http_interop
+    node --test tests/http-interop.test.mjs
+)
 ```
 
 ## Observed results
@@ -67,7 +72,7 @@ The 28 matrix cases are in addition to the native suites. Rust formatting, Clipp
 ## Scope and limits
 
 - The proof used one HTTP/1.1 exchange per connection on trusted IPv4 loopback. Each single-response terminal had to match the originating exchange and its fresh UUID. Tests used local callbacks, an in-memory FIFO and file-backed SQLite. The durability observation covers SQLite commit visibility and reopening. Power-loss testing, remote deployment, TLS, and peer authentication are outside this gate.
-- Both listeners configure a 4 KiB request header bound and a 16-connection bound. Rust also retains a slot for admitted blocking work after disconnect. The default client deadline and listener admission window are three seconds. Admission time starts in the request handler, with separate HTTP head or socket timing from each runtime. At or after the monotonic cutoff the client reports an unknown timeout outcome and the listener declines late admission.
+- Both listeners configure a 4 KiB request header bound and a 16-connection bound. Rust also retains a slot for admitted blocking work after disconnect. The TypeScript client defaults to three seconds. The Rust client requires a timeout argument and the gate supplies three seconds. Both listeners start a three-second admission window in the request handler, with separate HTTP head or socket timing from each runtime. At or after the monotonic cutoff the client reports an unknown timeout outcome and the listener declines late admission.
 - The adapters cap Telex at 16 KiB on the wire, 8 KiB of decoded payload, 4 KiB per line, 64 events and a path depth of 16. The one-way queue counts waiting and active work toward capacity and accepts configured capacities from 1 through 64. HTTP 204 confirms admission to this in-memory queue. Application execution and durability are separate outcomes. [TypeScript HTTP adapter](../implementations/typescript/src/http.ts) · [Rust HTTP adapter](../implementations/rust/src/http/mod.rs)
 - POEM policy, role, and correlation remain independently validated header metadata. The existing TypeScript integrity control shows that metadata can change while a body-only digest stays equal. Authentication and integrity protection for the full exchange remain a binding design requirement. [TypeScript gate and integrity control](typescript-http-gate.md#gate-results)
 - The proposal's remaining work includes the persistent binding, header and projection qualification with the owning contracts, and full state-machine and registry publication. This gate is experimental evidence for the pinned bindings and providers.
