@@ -1,8 +1,10 @@
-//! Telex representation and POEM metadata for the experimental HTTP binding.
+//! Telex representation and POEM metadata for the experimental transport bindings.
 
 pub mod counter;
 pub mod http;
 mod queue;
+mod read_service;
+pub mod websocket;
 
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, TelexLimits, TelexRecord,

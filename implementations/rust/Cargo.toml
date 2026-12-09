@@ -7,11 +7,13 @@ publish = false
 
 [dependencies]
 aes-telex = { package = "altopelago-aes-telex", version = "=0.4.1" }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", default-features = false, features = ["client", "server", "http1"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
 tokio = { version = "=1.54.1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 uuid = { version = "=1.29.3", features = ["v4"] }
 
 [dev-dependencies]
