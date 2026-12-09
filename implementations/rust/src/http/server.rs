@@ -6,7 +6,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use aes_telex::TelexRecord;
 use http_body_util::Full;
 use hyper::{
     Method, Request, Response, StatusCode, Version,
@@ -29,8 +28,8 @@ use super::{
 };
 use crate::read_service::{read_value, value};
 use crate::{
-    Message, Policy, Rejection, body_record, counter::CounterStore, decode_for_policy,
-    encode_message, queue::Queue,
+    Message, Policy, Rejection, counter::CounterStore, counter_service::serve_counter,
+    decode_for_policy, encode_message, queue::Queue,
 };
 
 const CONNECTIONS: u32 = 16;
@@ -256,7 +255,7 @@ async fn handle(
                 let _slot = slot;
                 match service.as_ref() {
                     Service::Read(lookup, _) => Some(vec![read_value(&body, |key| lookup(key))]),
-                    Service::Mutation(store, _) => mutate(&body, &mut *store.lock().ok()?),
+                    Service::Mutation(store, _) => serve_counter(&body, &mut *store.lock().ok()?),
                     Service::OneWay(_) => unreachable!("single-response dispatch"),
                 }
             })
@@ -271,37 +270,6 @@ async fn handle(
         }
         _ => reject(StatusCode::BAD_REQUEST),
     }
-}
-
-fn mutate(body: &[TelexRecord], store: &mut CounterStore) -> Option<Vec<TelexRecord>> {
-    if body.first().and_then(|record| record.get("path")) == Some("$.key") {
-        let mut read_failed = false;
-        let response = read_value(body, |key| {
-            if key != "counter" {
-                return None;
-            }
-            match store.read() {
-                Ok(revision) => Some(revision.to_string()),
-                Err(_) => {
-                    read_failed = true;
-                    None
-                }
-            }
-        });
-        return (!read_failed).then_some(vec![response]);
-    }
-    if value(body, "$.operation") != Some("increment") {
-        return Some(vec![body_record(
-            "$.error",
-            "StringLiteral",
-            "invalid-mutation".into(),
-        )]);
-    }
-    let revision = store.increment().ok()?;
-    Some(vec![
-        body_record("$.status", "StringLiteral", "committed".into()),
-        body_record("$.revision", "NumberLiteral", revision.to_string()),
-    ])
 }
 
 fn reject(status: StatusCode) -> Reply {

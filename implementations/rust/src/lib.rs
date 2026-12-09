@@ -1,6 +1,7 @@
 //! Telex representation and POEM metadata for the experimental transport bindings.
 
 pub mod counter;
+mod counter_service;
 pub mod http;
 mod queue;
 mod read_service;

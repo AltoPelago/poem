@@ -24,4 +24,4 @@ Each endpoint reads at most 4 KiB in total before completing the upgrade, includ
 
 Each peer has up to 16 queued local reads and 16 pending reads. Each direction retains up to 256 IDs per socket. The listener shares 16 lookup permits across sockets, including work that outlives its socket. Each connecting peer has its own 16 lookup permits. A saturated responder drops additional initiations. Up to three application messages wait for the writer, with one message being written. The provider has a 64 KiB write-buffer limit. A full write queue, an unrepresentable lookup value, or a write failure closes the socket.
 
-This stage verifies the Rust single-response read on loopback. The read matrix runs this Rust binding with the TypeScript adapter. Persistent one-way handoff and mutation are later stages. [WebSocket interoperability tests](websocket-interop.md) ADTP stays on hold.
+This stage verifies the Rust single-response read on loopback. The read matrix runs this Rust binding with the TypeScript adapter. One-way handoff is a later stage. [WebSocket interoperability tests](websocket-interop.md) · [Counter mutation proof](websocket-mutation.md) ADTP stays on hold.

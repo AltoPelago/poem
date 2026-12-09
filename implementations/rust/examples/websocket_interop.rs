@@ -7,7 +7,10 @@ use std::{
     time::Duration,
 };
 
-use poem_http_experiment::websocket::{self, Listener, Peer, ReadOutcome, Unknown};
+use poem_http_experiment::{
+    counter::CounterStore,
+    websocket::{self, Listener, Peer, ReadInputError, ReadOutcome, Unknown},
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -28,6 +31,11 @@ enum Command {
         peer: u32,
         tag: u32,
         key: String,
+        id: String,
+    },
+    Increment {
+        peer: u32,
+        tag: u32,
         id: String,
     },
     Release {
@@ -57,7 +65,12 @@ async fn main() -> Result<()> {
     let (mut listener, connect_port) = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [mode] if mode == "listen" => {
             let listener = websocket::listen(lookup.clone()).await?;
-            emit(json!({"event": "ready", "port": listener.local_addr().port()}));
+            ready(&listener);
+            (Some(listener), None)
+        }
+        [mode, path] if mode == "counter" => {
+            let listener = websocket::listen_mutation(CounterStore::open(path)?).await?;
+            ready(&listener);
             (Some(listener), None)
         }
         [mode, port] if mode == "connect" => {
@@ -70,7 +83,7 @@ async fn main() -> Result<()> {
             )?;
             (None, Some(port))
         }
-        _ => return Err(invalid("expected listen or connect <port>").into()),
+        _ => return Err(invalid("expected listen, counter <path>, or connect <port>").into()),
     };
     loop {
         tokio::select! {
@@ -81,10 +94,14 @@ async fn main() -> Result<()> {
                         let peer = find_peer(&peers, peer)?.clone();
                         let id = Uuid::parse_str(&id)?;
                         tasks.spawn(async move {
-                            match peer.read_with_id(&key, Duration::from_secs(5), id).await {
-                                Ok(outcome) => emit(json!({"event": "outcome", "tag": tag, "outcome": terminal(outcome)})),
-                                Err(error) => emit(json!({"event": "input-error", "tag": tag, "error": format!("{error:?}")})),
-                            }
+                            outcome(tag, peer.read_with_id(&key, Duration::from_secs(5), id).await);
+                        });
+                    }
+                    Command::Increment { peer, tag, id } => {
+                        let peer = find_peer(&peers, peer)?.clone();
+                        let id = Uuid::parse_str(&id)?;
+                        tasks.spawn(async move {
+                            outcome(tag, peer.increment_counter_with_id(Duration::from_secs(5), id).await);
                         });
                     }
                     Command::Release { key, value } => {
@@ -196,6 +213,19 @@ fn read_commands() -> mpsc::Receiver<io::Result<Command>> {
         }
     });
     receive
+}
+
+fn ready(listener: &Listener) {
+    emit(json!({"event": "ready", "port": listener.local_addr().port()}));
+}
+
+fn outcome(tag: u32, result: std::result::Result<ReadOutcome, ReadInputError>) {
+    match result {
+        Ok(outcome) => emit(json!({"event": "outcome", "tag": tag, "outcome": terminal(outcome)})),
+        Err(error) => {
+            emit(json!({"event": "input-error", "tag": tag, "error": format!("{error:?}")}))
+        }
+    }
 }
 
 fn terminal(outcome: ReadOutcome) -> Value {
