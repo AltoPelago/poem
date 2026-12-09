@@ -46,15 +46,28 @@ A supplemental Node.js 20.0.0 run on the same merged source passed all 15 native
 
 ## Reproduce
 
-Run from the repository root with the above toolchains, populated npm and Cargo caches, and IPv4 loopback available. The default revision reproduces the merged baseline. To repeat with the checked-in WebSocket manifest and its assertions, set `revision` to the commit containing this gate record before running the block. The shell below runs the proof in a fresh Git archive and removes the temporary checkout and build output when the subshell exits.
+Run from the repository root with the above toolchains, populated npm and Cargo caches, and IPv4 loopback available. The default revision reproduces the merged baseline. To repeat with the checked-in WebSocket manifest and its assertions, set `revision` to the commit containing this gate record before running the block. The shell below runs the proof in a fresh Git archive and removes the temporary checkout and build output on success, failure, or a catchable interruption.
 
 ```sh
 (
   set -eu
   revision=${revision:-6b6ed0b43a628218722eb3d038a6142a588423b7}
-  source_dir=$PWD
   archive_dir=$(mktemp -d)
-  trap 'cd "$source_dir" && rm -rf -- "$archive_dir"' 0
+  case "$archive_dir" in
+      /*) ;;
+      *) archive_dir="$PWD/$archive_dir" ;;
+  esac
+  cleanup() {
+      result=$?
+      if ! (cd / && rm -rf -- "$archive_dir") && [ "$result" -eq 0 ]; then
+          result=1
+      fi
+      exit "$result"
+  }
+  trap cleanup 0
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   git archive --output="$archive_dir/gate.tar" "$revision"
   tar -xf "$archive_dir/gate.tar" -C "$archive_dir"
   cd "$archive_dir"
