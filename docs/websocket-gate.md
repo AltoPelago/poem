@@ -87,11 +87,11 @@ Run from the repository root with the above toolchains, populated npm and Cargo 
 
 | Boundary | Limit in the pinned implementations |
 | --- | --- |
-| Upgrade | Trusted IPv4 loopback and a three-second setup window. TypeScript sets a 4 KiB HTTP head limit on its listener and uses Node's parser default on its connector. Rust bounds the upgrade head to 4 KiB on both paths. |
+| Upgrade | Trusted IPv4 loopback. The TypeScript listener sets a 4 KiB HTTP head limit and Node checks its three-second header and request timers at one-second intervals. The TypeScript connector uses Node's default 16 KiB HTTP head limit and a three-second socket inactivity timeout configured through `ws`. Rust applies a three-second timeout to each complete handshake and bounds the upgrade input to 4 KiB on both paths. |
 | WebSocket assembly | One complete binary message per Telex document, with a 16 KiB reassembled message limit. TypeScript also caps buffering at 64 chunks and 64 fragments. Rust caps each frame at 16 KiB and each fresh read interval at 32 KiB, with up to 4 KiB of read-ahead. |
 | Telex | Canonical UTF-8, explicit `aes.complete.v1` and `aeon.document.v1`, up to 8 KiB decoded payload, 4 KiB per line, 64 records and path depth 16. |
 | Lifetime and memory | Sixteen connection slots and up to sixteen pending peer notifications per listener. Each peer has up to sixteen pending interactions and 256 remembered IDs in each initiating direction. Rust also caps the command queue at sixteen. TypeScript checks a 64 KiB outbound buffered byte bound against the next message and frame overhead. Rust caps its outgoing queue at three items plus the writer and configures a 64 KiB WebSocket write buffer. |
-| Work and time | Sixteen lookup or mutation permits per listener and per connector. The one-way FIFO supports 1–64 jobs including active work, with a TypeScript default of sixteen. Interaction deadlines range from 1 ms to 60 s. TypeScript defaults to three seconds and Rust accepts a caller-specified duration. |
+| Work and time | Each read or mutation listener shares sixteen work permits across its connections. Each connecting peer has sixteen lookup permits. The one-way FIFO supports 1–64 jobs including active work, with a TypeScript default of sixteen. Interaction deadlines range from 1 ms to 60 s. TypeScript defaults to three seconds and Rust accepts a caller-specified duration. |
 
 Detailed shutdown and admission behavior is recorded with each binding. [TypeScript limits](typescript-websocket.md#limits) · [Rust limits](rust-websocket.md#limits)
 
