@@ -291,13 +291,14 @@ export async function rawClient(t, port) {
     return wire;
 }
 
-export async function rawListener(t) {
+export async function rawListener(t, onInput) {
     const http = createServer();
     http.maxConnections = 16;
     const sockets = new Set();
     http.on('connection', socket => {
         sockets.add(socket);
         socket.once('close', () => sockets.delete(socket));
+        if (onInput !== undefined) socket.on('data', onInput);
     });
     const server = new WebSocketServer({
         server: http,

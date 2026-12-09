@@ -184,14 +184,23 @@ test('the harness bounds an incomplete event before the next line break', () => 
 });
 
 test('the scripted listener closes a socket before a stalled upgrade completes', options, async t => {
-    const server = await rawListener(t);
+    const partialHead = Buffer.from('GET /poem HTTP/1.1\r\nHost: 127.0.0.1');
+    const received = Promise.withResolvers();
+    const chunks = [];
+    let bytes = 0;
+    const server = await rawListener(t, chunk => {
+        chunks.push(chunk);
+        bytes += chunk.length;
+        if (bytes >= partialHead.length) received.resolve(Buffer.concat(chunks, bytes));
+    });
     const client = createConnection({ host: '127.0.0.1', port: server.port });
     t.after(() => client.destroy());
     const errors = [];
     client.on('error', error => errors.push(error));
     const closed = new Promise(resolve => client.once('close', resolve));
     await once(client, 'connect');
-    client.write('GET /poem HTTP/1.1\r\nHost: 127.0.0.1');
+    client.write(partialHead);
+    assert.deepEqual(await received.promise, partialHead);
     await server.stop();
     await closed;
     assert.ok(errors.every(error => error.code === 'ECONNRESET'));
