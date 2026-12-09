@@ -264,9 +264,10 @@ export async function connectWebSocketReadPeer(
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
         throw new RangeError('Expected a valid loopback port');
     }
+    const createId = options.createInteractionId ?? randomUUID;
     const socket = new WebSocket('ws://' + HOST + ':' + port + PATH, WEBSOCKET_SUBPROTOCOL,
         { ...wireOptions, followRedirects: false, handshakeTimeout: DEADLINE_MS, protocolVersion: WEBSOCKET_VERSION });
-    const peer = new ReadPeer(socket, lookup, { active: 0 }, options.createInteractionId ?? randomUUID);
+    const peer = new ReadPeer(socket, lookup, { active: 0 }, createId);
     socket.once('upgrade', response => {
         if (response.httpVersion !== '1.1') {
             peer.abort();

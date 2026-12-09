@@ -365,6 +365,19 @@ test('the connector rejects an HTTP/1.0 upgrade', TIMEOUT, async t => {
     await assert.rejects(connectWebSocketReadPeer(port, () => undefined));
 });
 
+test('a failed option lookup leaves the listener without an extra connection', TIMEOUT, async t => {
+    const failure = new Error('unavailable ID factory');
+    let connections = 0;
+    const listener = await listenWebSocketReadServer(key => key, () => { connections++; });
+    t.after(() => listener.close());
+    await assert.rejects(connectWebSocketReadPeer(listener.port, () => undefined, {
+        get createInteractionId(): () => string { throw failure; },
+    }), error => error === failure);
+    const peer = await connectWebSocketReadPeer(listener.port, () => undefined);
+    assert.deepEqual(await peer.readKey('healthy'), value('healthy'));
+    assert.equal(connections, 1);
+});
+
 test('a complete terminal delivered before disconnect settles the read', TIMEOUT, async t => {
     const http = createServer();
     const carrier = new WebSocketServer({ noServer: true, clientTracking: false });
