@@ -43,3 +43,11 @@ cargo test --locked --offline --manifest-path implementations/rust/Cargo.toml --
 ```
 
 The four TypeScript and two Rust qualification tests are also included in the full native suites. This record qualifies the experimental Telex path. Film, alternate source providers, published name assignment, immutable CTS adoption, and the remaining policy state machines are outside this qualification.
+
+## Next Core compatibility check
+
+The canonical specifications draft assigns `aeon:poem` to POEM. The next Core candidate places the normalized member at `$.<"aeon">.poem`, with descendants such as `$.<"aeon">.poem.protocol`. AES document projection translates that address to `header=$.["aeon:poem"].protocol`. The projected header and body remain distinct even when their address text matches. [Name assignment](https://github.com/aeonite-org/aeonite-specs/pull/89) · [Core header candidate](https://github.com/aeonite-org/aeonite-specs/pull/92) · [Next Core CTS](https://github.com/aeonite-org/aeonite-cts/pull/103)
+
+The TypeScript and Rust Core projection APIs at [AEON revision `07aee1f`](https://github.com/AltoPelago/aeon/commit/07aee1f2711b8f905d0b60d7b01e4215ba5346e4) produced the existing read initiation fixture byte for byte for both shorthand and structured AEON headers with explicit `aes.complete.v1` and `aeon.document.v1`. The TypeScript probe also checked that a colliding body key stays in the body, that a body lookalike alone fails POEM admission, and that clones and pointers using alternate body paths cannot reach POEM metadata. [Shared read initiation](../vectors/http/read-request.telex)
+
+The compatibility check used the AEON implementation PR and the existing POEM fixture. Released POEM dependencies continue to use the pins above. Formal owner approval and wire promotion remain pending. [Core implementation PR](https://github.com/AltoPelago/aeon/pull/277)

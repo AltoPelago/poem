@@ -77,7 +77,7 @@ The suite runs seven scenarios for each of the four TypeScript and Rust client/s
 - Send one canonical UTF-8 Telex document in one HTTP/1.1 `POST /poem` with `Content-Type: application/vnd.aeon.poem-experiment+telex` and no `Content-Encoding`. Require the explicit `aes.complete.v1` profile and `aeon.document.v1` projection. The HTTP adapter uses its runtime's framing parser and waits for the complete bounded body.
 - Use the following header records in order, with no additional header records or attributes. The application owns the Telex body plane.
 
-| Header address | Kind | Value |
+| AES v1 header address | Kind | Value |
 | --- | --- | --- |
 | `$.["aeon:poem"]` | `ObjectNode` | Absent |
 | `$.["aeon:poem"].protocol` | `StringLiteral` | `poem.v1` |
@@ -85,6 +85,8 @@ The suite runs seven scenarios for each of the four TypeScript and Rust client/s
 | `$.["aeon:poem"].role` | `StringLiteral` | `initiation`, `application-response`, or `protocol-error`. One-way messages use `initiation`. |
 | `$.["aeon:poem"].interaction` | `StringLiteral` | Lowercase UUIDv4. Required for single-response and optional for one-way. |
 | `$.["aeon:poem"].error` | `StringLiteral` | Required only for `protocol-error`. Up to 64 ASCII characters, starting with a lowercase letter, with lowercase alphanumeric segments separated by one dot or hyphen. The error identifier remains opaque to the client. |
+
+In the next AEON Core target, both header spellings place the POEM member at `$.<"aeon">.poem`. Under `aeon.document.v1` it projects to the wire addresses above. A quoted body key named `"aeon:poem"` projects to a separate `path` record. POEM checks the required `header` records during admission. AEON source clones and pointers can only occur in the body and can only target body bindings. [Core header candidate](https://github.com/aeonite-org/aeonite-specs/blob/b548e41b490b704332ac87dfc8e2fa47350d7509/sources/aeon/v1/header-address-space-candidate.aeon) · [Header qualification](docs/header-qualification.md#next-core-compatibility-check)
 
 ### Single-response read
 
