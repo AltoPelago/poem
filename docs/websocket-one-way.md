@@ -1,6 +1,6 @@
 # WebSocket one-way queue handoff
 
-The TypeScript and Rust bindings use the same IPv4 loopback upgrade and bounded FIFO queue as the other proofs. The sender waits for a WebSocket binding acknowledgement after queue admission. The acknowledgement describes handoff to the in-memory queue. Delivery, application execution, and durability are outside that acknowledgement's guarantee. [HTTP gate follow-up](http-gate.md#recommended-next-transport)
+The TypeScript and Rust bindings use the same IPv4 loopback upgrade and bounded FIFO queue as the other proofs. The sender waits for a WebSocket binding acknowledgement after queue admission. The acknowledgement describes handoff to the in-memory queue. Delivery, application execution, and durability are outside that acknowledgement's guarantee. [One-way binding contract](one-way-binding.md) · [Policy state machine](policy-lifecycle.md#one-way)
 
 ## Binding
 
