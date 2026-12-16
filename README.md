@@ -6,6 +6,8 @@ The conformance suite includes the portable fixture package, requirement coverag
 
 The CTS intake candidate pins the qualified revision, portable bytes, and remaining owner decisions. [POEM v1 CTS intake candidate](docs/cts-candidate-v1.md)
 
+The normative draft prepares the frozen wire contract for review by the specification owners. [POEM v1 specification draft and import instructions](docs/specification-v1-draft.md)
+
 The gate record includes the verified revisions, reproduction commands, and recommended next transport. [HTTP interoperability gate](docs/http-gate.md)
 
 The WebSocket read matrix exercises overlapping reads initiated by either peer on a single connection, with mixed-language pairings and same-language controls. [WebSocket interoperability tests](docs/websocket-interop.md) · [TypeScript binding](docs/typescript-websocket.md) · [Rust binding](docs/rust-websocket.md)
