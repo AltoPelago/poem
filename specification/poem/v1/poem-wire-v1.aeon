@@ -1,0 +1,301 @@
+schemaVersion:string = "1"
+id:string = "poem-wire-v1"
+title:string = "POEM v1 Wire Contract"
+description:string = "POEM v1 interaction policies and their Telex bindings over HTTP/1.1 and WebSocket."
+created:date = 2026-12-16
+modified:date = 2026-12-16
+family:string = "poem"
+group:string = "Interaction Protocols"
+standing:string = "official"
+lifecycle:string = "draft"
+normativity:string = "normative"
+license:string = "MIT"
+path:string = "specification/poem/v1/wire"
+order:number = 10
+publish:boolean = false
+keywords:list<string> = ["POEM", "Telex", "interaction", "HTTP", "WebSocket"]
+related:list<string> = ["aeon-poem-header-name-v1", "aeon-v1-header-address-space", "aes-events-v1", "telex-aes-v1"]
+bodyFormat:string = "and-v2"
+
+body:prose = >`
+  &ND v2
+
+  # POEM v1 Wire Contract [# poem-wire-v1]
+
+  ## Scope [# scope]
+
+  POEM v1 defines the [$ poem.v1] envelope, the [$ poem.single.v1] and
+  [$ poem.oneway.v1] policies, and the Telex bindings in this document.
+  The bindings operate on trusted IPv4 loopback. A service defines the
+  application body and the meaning of its result. Transport delivery,
+  queue admission, application completion and storage commitment are distinct
+  observations. The binding supplies no cross-exchange deduplication,
+  peer authentication, authenticated integrity, confidentiality, or remote
+  cancellation.
+
+  ## Representation and header plane [# representation]
+
+  Each POEM message is exactly one canonical UTF-8
+  [@ document:telex-aes-v1 | Telex v1] document. The document explicitly
+  declares [$ profile=aes.complete.v1] and [$ projection=aeon.document.v1].
+  Under the [@ document:aes-events-v1 | Portable AES Event Contract], header
+  records precede application body records. Validate the bounded carrier and
+  the complete canonical document before interpreting POEM metadata or
+  dispatching application work. Rejected framing, representation, policy,
+  metadata or roles confer no application admission.
+
+  Initial shorthand [$ aeon:poem] and the [$ poem] member of initial
+  [$ aeon:header] identify the same assigned header member. The next Core v1
+  target addresses it at [$ $.<"aeon">.poem]. The AES document projection
+  writes the root address below in the [$ header] field. The same textual
+  address in the [$ path] field is application data and cannot supply header
+  metadata. Body-only projection omits the header. Body-only integrity omits
+  POEM metadata. The header supplies no authentication or authorization
+  authority. The next Core target confines source clones and pointers to
+  body bindings.
+
+  ~~~$ text
+  $.["aeon:poem"]
+  ~~~$
+
+  The common qualification ceilings are 16,384 encoded bytes, 8,192 decoded
+  payload bytes, 4,096 bytes per line, 64 records and path depth 16. Carrier and
+  AES provider limits also apply. A carrier can terminate an exchange before
+  the complete representation reaches POEM validation.
+
+  ## Ordered envelope [# ordered-envelope]
+
+  Let [$ root] be the exact header address above. The records appear in the
+  order listed below. The root has only [$ header] and [$ kind] fields. Each
+  child has only [$ header], [$ kind] and [$ value] fields. A child address
+  appends a dot and the field name to [$ root]. Unknown, duplicate, reordered,
+  malformed and missing required records invalidate the envelope.
+
+  | Header address | Kind | Value and presence |
+  | --- | --- | --- |
+  | [$ root] | [$ ObjectNode] | Required. |
+  | [$ root.protocol] | [$ StringLiteral] | Required. [$ poem.v1]. |
+  | [$ root.policy] | [$ StringLiteral] | Required. [$ poem.single.v1] or [$ poem.oneway.v1]. |
+  | [$ root.role] | [$ StringLiteral] | Required. [$ initiation], [$ application-response] or [$ protocol-error]. One-way permits only [$ initiation]. |
+  | [$ root.interaction] | [$ StringLiteral] | Lowercase UUIDv4. Required for single-response and WebSocket one-way. Optional for HTTP one-way. |
+  | [$ root.error] | [$ StringLiteral] | Required for [$ protocol-error]. Absent for other roles. |
+  |~ Ordered POEM header records
+
+  Reject unsupported protocol and policy identifiers without fallback. The
+  interaction identifier matches this entire ASCII pattern.
+
+  ~~~$ text
+  [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
+  ~~~$
+
+  A [$ protocol-error] carries an empty body and an opaque error identifier of
+  1 to 64 ASCII characters matching this entire pattern.
+
+  ~~~$ text
+  [a-z][a-z0-9]*(?:[.-][a-z0-9]+)*
+  ~~~$
+
+  The one identifier assigned for HTTP disclosure is
+  [$ poem.message.invalid-metadata]. An application error remains an
+  application result under [$ application-response].
+
+  ## Interaction settlement [# interaction-settlement]
+
+  Select the policy and validate local input before sending. Keep a pending
+  operation scoped to its initiating exchange or to its WebSocket connection
+  and direction. A result is eligible to settle only a matching pending
+  operation, with the expected policy, role and identifier where required.
+  An inbound initiation can be serviced in the opposite direction of a
+  WebSocket even when its identifier matches a local pending operation.
+
+  A wait settles once. A valid matching result can settle it before the
+  local monotonic cutoff. A matching result reaching settlement at or
+  after that cutoff yields unknown timeout. Observed transport loss or
+  local close can settle a still-pending wait before expiry is processed.
+  A duplicate, unsolicited or late result cannot replace a settled result.
+  Attempt each initiation at most once, with no automatic retry. Remote
+  work can finish after its initiating transport is lost.
+
+  ## Single-response policy [# single-response]
+
+  The initiator sends one [$ initiation] and waits for a corresponding
+  [$ application-response] or [$ protocol-error]. An application response
+  may carry an empty body. A protocol error reports rejection, not a service
+  result. A terminal cannot cause another POEM terminal or application
+  dispatch. An HTTP listener may send an empty transport rejection for
+  an incoming terminal in a request.
+
+  After a valid initiation is admitted, the responder may attempt one
+  application terminal with the original policy and identifier. That result
+  belongs to the admitting exchange or connection. A failure or disconnect
+  can prevent delivery after the service has acted. A terminal stating that
+  work committed relies on the service's storage contract. The binding
+  does not infer commitment from any carrier status. A sender that loses
+  the result may observe an unknown outcome even after remote commitment.
+
+  ## One-way policy [# one-way]
+
+  The initiator sends one [$ initiation] and waits only for the binding's
+  acknowledgement or a local failure or cutoff. One-way emits no POEM
+  terminal. A successful handoff means the receiver admitted the job to
+  its in-memory queue. The receiver inserts before it attempts the
+  acknowledgement. Delivery of the acknowledgement supplies no guarantee
+  of consumption, retention after shutdown, durability or commitment.
+
+  Each configured one-way listener owns one FIFO shared across its
+  connections. The queue has one worker and a configured capacity of
+  1 through 64, counting both waiting jobs and the active job.
+  When idle and unpaused, the worker takes the earliest admitted job.
+  Success or failure releases the active slot. Pausing delays new starts
+  while admission can continue until capacity is reached. A lost
+  acknowledgement does not undo insertion. Shutdown stops admissions and
+  new starts, discards waiting jobs, and can allow active work to settle.
+
+  ## HTTP/1.1 binding [# http-binding]
+
+  An initiation uses one [$ POST /poem] over HTTP/1.1 with content type
+  [$ application/vnd.aeon.poem-experiment+telex]. Initiations and Telex
+  terminals use one [$ Content-Type] field, matched without regard to ASCII
+  case and without parameters, and omit [$ Content-Encoding].
+  The HTTP implementation must have delivered one complete bounded body
+  before interpreting its Telex document. Correlation belongs to the
+  originating request and response. An optional one-way identifier has
+  no deduplication or admission authority. A repeated valid request on a
+  new HTTP exchange may admit new work.
+
+  A single-response terminal uses one HTTP/1.1 [$ 200] on the originating
+  exchange, the same Telex media type and no content coding. An invalid
+  status, framing, response envelope, role, policy or identifier leaves the
+  operation unknown. Two terminals in the same HTTP body make that body
+  invalid. Interim informational responses leave the wait pending.
+  An HTTP [$ 101] is an unexpected upgrade for this binding.
+
+  A successful one-way admission uses an empty HTTP/1.1 [$ 204] on the
+  originating exchange. Its response omits [$ Content-Type],
+  [$ Content-Encoding], [$ Content-Length] and [$ Transfer-Encoding].
+  The listener sends an empty [$ 503] for a saturated or closed queue
+  when the exchange can still report that decision. A [$ 503], another
+  unexpected final status, an unexpected upgrade, or an invalid
+  acknowledgement leaves the initiating handoff outcome unknown.
+
+  Parsed requests can receive empty [$ 404] for the wrong target,
+  [$ 405] for the wrong method, [$ 505] for the wrong HTTP version,
+  [$ 415] for unsupported representation headers, and [$ 400] for
+  invalid POEM or Telex input. When an otherwise valid initiation reaches
+  admission at or after the receiver cutoff, the receiver rejects it before
+  dispatch or queue insertion and sends empty [$ 408] if the exchange is
+  usable. An internal failure can yield empty [$ 500]. Incomplete,
+  malformed, timed-out or over-limit input can close the transport.
+  The reference receiver uses a separate three-second admission clock
+  in its request handler.
+
+  A listener may opt into one disclosure case. A fully canonical
+  document with the five required and valid single-response initiation
+  records followed by extra header records is rejected without dispatch.
+  Before the receiver cutoff, an opted-in listener may answer that
+  rejection with one correlated [$ protocol-error] under [$ 200], the
+  fixed identifier [$ poem.message.invalid-metadata], and an empty body.
+  At or after the receiver cutoff, this opted-in rejection uses empty
+  [$ 408] if the exchange is still usable.
+  Other metadata failures, unsupported protocol or policy, incoming
+  terminals and carrier errors have no such disclosure.
+
+  ## WebSocket binding [# websocket-binding]
+
+  Use an HTTP/1.1 WebSocket upgrade at [$ /poem]. Send one [$ Host] field
+  with the exact [$ 127.0.0.1:<port>] authority, one
+  [$ Sec-WebSocket-Version] field with [$ 13], and one
+  [$ Sec-WebSocket-Protocol] field offering only [$ poem.telex.v1].
+  The successful upgrade selects [$ poem.telex.v1]. The binding
+  negotiates no extensions. Each complete binary message carries one
+  Telex document. Carrier control frames carry no POEM acknowledgement
+  or result.
+
+  Correlation uses the socket, initiating direction, policy and exact
+  identifier. WebSocket allows concurrent requests in both directions.
+  The reference peers remember up to 256 identifiers per initiating
+  direction for the socket lifetime, with both policies sharing the
+  history. The sender must refuse to send a new initiation with an
+  identifier it has already used on that socket in its initiating
+  direction, even after timeout or settlement. Stop issuing new identifiers
+  when the outbound history is full. A repeated eligible inbound identifier
+  receives silence. A new
+  eligible identifier closes the connection if that inbound history
+  already contains 256 entries.
+  A new connection starts with fresh state. A peer records a validated
+  eligible identifier before applying the responder work or queue
+  capacity check. A single-response initiation declined for work capacity
+  receives silence. A one-way queue-full decision consumes the identifier.
+
+  Valid single-response terminals are binary Telex messages. Unrelated,
+  stale, malformed and wrong-policy results leave a live waiter pending.
+  Invalid POEM input receives silence. The reference responders emit no
+  protocol-error on WebSocket. A valid protocol error may settle a
+  matching single-response waiter.
+
+  A one-way acknowledgement is a WebSocket text message containing
+  exactly one of the following forms. Replace [$ <id>] with the exact
+  lowercase UUIDv4. The two separators are single ASCII spaces and no
+  trailing bytes are permitted.
+
+  ~~~$ text
+  poem.handoff.v1 <id> accepted
+  poem.handoff.v1 <id> full
+  ~~~$
+
+  [$ accepted] confirms admission. When an open queue rejects an eligible
+  initiation for saturation, the listener attempts one correlated [$ full]
+  acknowledgement on the originating connection. A matching [$ full] that
+  reaches settlement before the local cutoff settles as an explicit queue-full
+  rejection. The receiver declined insertion for that attempt. Closing the
+  queue can close the connection. A malformed, unrelated or stale
+  acknowledgement, or any POEM terminal, cannot settle the pending one-way send.
+  A connection failure or timeout can leave previously admitted work in the
+  queue.
+
+  ## Reference service payloads [# reference-service-payloads]
+
+  These service conventions describe the reference qualification fixtures.
+  A read uses a [$ StringLiteral] at [$ $.key] and can return [$ $.value]
+  or an application error at [$ $.error]. A reference counter mutation
+  uses [$ $.operation] with string value [$ increment]. Its successful
+  terminal carries [$ $.status] with string value [$ committed] and a
+  [$ NumberLiteral] at [$ $.revision] after a successful store commit.
+  The reference one-way FIFO requires one body record, a [$ StringLiteral]
+  at [$ $.message]. It queues only the string value, including an empty
+  string. Other applications define their own body contracts.
+
+  ## Compatibility [# compatibility]
+
+  The v1 identifiers, ordered header fields, canonical representation,
+  role and correlation rules and both binding acknowledgements define the
+  v1 compatibility boundary. An incompatible change requires a new
+  affected protocol, policy or binding version. The HTTP media type
+  retains its literal [$ -experiment] suffix.
+
+  ## POEM source license [# poem-source-license]
+
+  ~~~$ text
+  MIT License
+
+  Copyright (c) 2026 Patrik
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+  ~~~$
+`
