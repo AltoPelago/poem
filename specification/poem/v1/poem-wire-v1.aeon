@@ -243,10 +243,13 @@ body:prose = >`
 
   [$ accepted] confirms admission. When an open queue rejects an eligible
   initiation for saturation, the listener attempts one correlated [$ full]
-  acknowledgement on the originating connection. Closing the queue can
-  close the connection. A malformed, unrelated or stale acknowledgement, or any
-  POEM terminal, cannot settle the pending one-way send. A connection
-  failure or timeout can leave previously admitted work in the queue.
+  acknowledgement on the originating connection. A matching [$ full] that
+  reaches settlement before the local cutoff settles as an explicit queue-full
+  rejection. The receiver declined insertion for that attempt. Closing the
+  queue can close the connection. A malformed, unrelated or stale
+  acknowledgement, or any POEM terminal, cannot settle the pending one-way send.
+  A connection failure or timeout can leave previously admitted work in the
+  queue.
 
   ## Reference service payloads [# reference-service-payloads]
 
