@@ -1,6 +1,6 @@
 # POEM
 
-The experimental TypeScript and Rust implementations support single-response reads and mutations and one-way queue handoff over HTTP/1.1. Both use pinned AEON AES providers and run the shared wire vectors over IPv4 loopback.
+The TypeScript and Rust implementations exercise the POEM v1 wire contract over HTTP/1.1 and WebSocket on trusted IPv4 loopback. The reference services demonstrate single-response reads and mutations and one-way queue handoff. [POEM v1 wire contract](docs/wire-v1.md)
 
 The gate record includes the verified revisions, reproduction commands, and recommended next transport. [HTTP interoperability gate](docs/http-gate.md)
 
@@ -12,7 +12,7 @@ The one-way WebSocket matrix verifies correlated queue admission, saturation, an
 
 The persistent WebSocket gate records the combined results, exact inputs, shared vectors, commands and limits. [Persistent WebSocket binding gate](docs/websocket-gate.md)
 
-The experimental POEM header mapping is qualified against the pinned AEON and AES contracts and both Telex providers. [Header qualification and provider pins](docs/header-qualification.md)
+The POEM header mapping is qualified against the pinned AEON and AES contracts and both Telex providers. [Header qualification and provider pins](docs/header-qualification.md)
 
 The policy state machines define validation, admission, settlement, timeout, and disconnect behavior. The one-way contract specifies the different HTTP and WebSocket acknowledgements. [Policy state machines](docs/policy-lifecycle.md) · [One-way binding contract](docs/one-way-binding.md)
 
@@ -72,21 +72,11 @@ node --test tests/http-interop.test.mjs
 
 The suite runs seven scenarios for each of the four TypeScript and Rust client/server pairings. Set `POEM_RUST_PEER` to the executable path if Cargo uses a custom target directory. The native clients connect directly for successful reads, commits and handoffs. The suite uses IPv4 loopback relays to compare canonical Telex bytes, deliver rejected messages and lose replies on purpose. The mutation loss test reads revision 1 from a separate SQLite connection before dropping the reply, then reads the same revision through a reopened listener. The one-way loss test verifies admission before dropping the acknowledgement, then waits for a FIFO marker to detect any extra deliveries.
 
-## Experimental wire contract
+<a id="experimental-wire-contract"></a>
 
-- Send one canonical UTF-8 Telex document in one HTTP/1.1 `POST /poem` with `Content-Type: application/vnd.aeon.poem-experiment+telex` and no `Content-Encoding`. Require the explicit `aes.complete.v1` profile and `aeon.document.v1` projection. The HTTP adapter uses its runtime's framing parser and waits for the complete bounded body.
-- Use the following header records in order, with no additional header records or attributes. The application owns the Telex body plane.
+## HTTP binding and reference services
 
-| AES v1 header address | Kind | Value |
-| --- | --- | --- |
-| `$.["aeon:poem"]` | `ObjectNode` | Absent |
-| `$.["aeon:poem"].protocol` | `StringLiteral` | `poem.v1` |
-| `$.["aeon:poem"].policy` | `StringLiteral` | `poem.single.v1` or `poem.oneway.v1` |
-| `$.["aeon:poem"].role` | `StringLiteral` | `initiation`, `application-response`, or `protocol-error`. One-way messages use `initiation`. |
-| `$.["aeon:poem"].interaction` | `StringLiteral` | Lowercase UUIDv4. Required for single-response and optional for one-way. |
-| `$.["aeon:poem"].error` | `StringLiteral` | Required only for `protocol-error`. Up to 64 ASCII characters, starting with a lowercase letter, with lowercase alphanumeric segments separated by one dot or hyphen. The error identifier remains opaque to the client. |
-
-In the next AEON Core target, both header spellings place the POEM member at `$.<"aeon">.poem`. Under `aeon.document.v1` it projects to the wire addresses above. A quoted body key named `"aeon:poem"` projects to a separate `path` record. POEM checks the required `header` records during admission. AEON source clones and pointers can only occur in the body and can only target body bindings. [Core header candidate](https://github.com/aeonite-org/aeonite-specs/blob/b548e41b490b704332ac87dfc8e2fa47350d7509/sources/aeon/v1/header-address-space-candidate.aeon) · [Header qualification](docs/header-qualification.md#next-core-compatibility-check)
+The HTTP adapter waits for one complete bounded request body using its runtime's framing parser. The shared envelope, metadata, and carrier rules are in the [POEM v1 wire contract](docs/wire-v1.md).
 
 ### Single-response read
 
@@ -158,4 +148,4 @@ The [shared HTTP vector manifest](vectors/http/manifest.json) records exact byte
 - [One-way initiation](vectors/http/one-way-request.telex) queues `café` on the one-way listener and receives a bodyless HTTP `204`. The paused-worker test verifies the acknowledgement before execution.
 - [Increment request](vectors/http/increment-request.telex) advances a fresh counter to revision 1 and returns the [committed terminal](vectors/http/increment-committed-response.telex).
 
-The tests also exercise unsupported metadata, misrouted terminals, an alternate-peer redirect and attempted delivery after timeout. The header mapping is an experimental assignment for this proof.
+The tests also exercise unsupported metadata, misrouted terminals, an alternate-peer redirect and attempted delivery after timeout.
