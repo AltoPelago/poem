@@ -21,22 +21,24 @@ The qualified POEM revision passed 120 TypeScript tests, 42 Rust tests, 28 HTTP 
 Use a disposable Git checkout of the pinned `aeonite-specs` revision. Copy the AEON source to `sources/poem/v1/poem-wire-v1.aeon` with LF line endings. Preserve the POEM copyright notice when importing. At that baseline, update the expected specification source count in `scripts/check-aeon-sources.mjs` from 112 to 113 in the condition and diagnostic. Stage the draft in the disposable checkout so the tracked-file check includes it, then run the specification repository's checks.
 
 ```sh
-git add sources/poem/v1/poem-wire-v1.aeon
-bash scripts/pre-commit-check.sh
+git add sources/poem/v1/poem-wire-v1.aeon &&
+    bash scripts/pre-commit-check.sh
 ```
 
 From the pinned website publisher checkout, set `candidate_specs` to the absolute path of the disposable specification checkout and `poem_and_core_checkout` to the absolute path of the pinned AND checkout. Install the publisher's locked dependencies and the pinned language packages with Node.js 24.22.2 and npm 11.19.1. The release CLI pins its input to `specs.lock.json`. The rehearsal calls the same builder with the staged input and explicitly selects its language modules.
 
 ```sh
-npm ci --ignore-scripts --no-audit --no-fund
-poem_language_deps=$(mktemp -d)
-npm install --prefix "$poem_language_deps" --ignore-scripts --no-audit --no-fund \
-    --save-exact @altopelago/aeon-sdk@0.18.1 @altopelago/aeos-core@0.18.1
-publication_output=$(mktemp -d)
-AEON_SDK_MODULE="$poem_language_deps/node_modules/@altopelago/aeon-sdk/dist/index.js" \
-AEOS_MODULE="$poem_language_deps/node_modules/@altopelago/aeos-core/dist/index.js" \
-AEON_AND_CORE_MODULE="$poem_and_core_checkout/index.mjs" \
-node --input-type=module - "$candidate_specs" "$publication_output" <<'JS'
+(
+    set -eu
+    npm ci --ignore-scripts --no-audit --no-fund
+    poem_language_deps=$(mktemp -d)
+    npm install --prefix "${poem_language_deps:?}" --ignore-scripts --no-audit --no-fund \
+        --save-exact @altopelago/aeon-sdk@0.18.1 @altopelago/aeos-core@0.18.1
+    publication_output=$(mktemp -d)
+    AEON_SDK_MODULE="$poem_language_deps/node_modules/@altopelago/aeon-sdk/dist/index.js" \
+    AEOS_MODULE="$poem_language_deps/node_modules/@altopelago/aeos-core/dist/index.js" \
+    AEON_AND_CORE_MODULE="${poem_and_core_checkout:?}/index.mjs" \
+    node --input-type=module - "${candidate_specs:?}" "${publication_output:?}" <<'JS'
 import assert from 'node:assert/strict';
 import { buildPublication } from './src/build.mjs';
 
@@ -47,6 +49,7 @@ assert.equal(result.documents, 113);
 assert.equal(result.published, 92);
 assert.equal(verification.checked, true);
 JS
+)
 ```
 
 The draft should appear in the validated source inventory and stay out of the published document set. The reference rehearsal expects 113 source documents and 92 published documents. The `related` metadata records the unpublished header contracts. The body links to the published AES and Telex documents. [Source checks](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/scripts/pre-commit-check.sh) · [Publication metadata](https://github.com/aeonite-org/aeonite-specs/tree/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/publication)

@@ -142,8 +142,11 @@ body:prose = >`
   acknowledgement. Delivery of the acknowledgement supplies no guarantee
   of consumption, retention after shutdown, durability or commitment.
 
-  The reference queue has one active worker and a bounded FIFO. Capacity
-  includes waiting jobs and the active job. Pausing delays new starts
+  Each configured one-way listener owns one FIFO shared across its
+  connections. The reference queue has one active worker and a configured
+  capacity of 1 through 64, counting both waiting jobs and the active job.
+  When idle and unpaused, the worker takes the earliest admitted job.
+  Success or failure releases the active slot. Pausing delays new starts
   while admission can continue until capacity is reached. A lost
   acknowledgement does not undo insertion. Shutdown stops admissions and
   new starts, discards waiting jobs, and can allow active work to settle.
