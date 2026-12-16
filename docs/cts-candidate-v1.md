@@ -64,7 +64,7 @@ On 16 December 2026, a clean archive of `623587ab19daa4c7188f56ae1d53ee79098c393
 | TypeScript native | 120 passed, zero skipped |
 | Rust native | 42 passed, zero ignored |
 | HTTP interoperability | 28 passed |
-| WebSocket interoperability | 44 passed, comprising 16 read/upgrade, 16 mutation and 12 one-way cases |
+| WebSocket interoperability | 44 passed, comprising 14 read/upgrade cases, 16 mutation cases, 12 one-way cases and 2 harness controls |
 
 From the root of the qualified source archive, run the following with populated dependency caches. The interoperability command builds the two reference peers and executes both same-language and mixed-language cases. [Pinned runner](https://github.com/AltoPelago/poem/blob/623587ab19daa4c7188f56ae1d53ee79098c3938/tests/run-conformance-v1.sh) · [Qualification scope and gaps](https://github.com/AltoPelago/poem/blob/623587ab19daa4c7188f56ae1d53ee79098c3938/docs/conformance-v1.md#remaining-qualification-gaps)
 
