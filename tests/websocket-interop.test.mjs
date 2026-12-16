@@ -120,10 +120,13 @@ for (const language of languages) {
             { Host: `localhost:${listener.port}` },
             { 'Sec-WebSocket-Protocol': 'poem.telex.v1, other.v1' },
             { 'Sec-WebSocket-Protocol': ['poem.telex.v1', 'other.v1'] },
+            { 'Sec-WebSocket-Protocol': 'poem.telex.v1, poem.telex.v1' },
+            { 'Sec-WebSocket-Protocol': ['poem.telex.v1', 'poem.telex.v1'] },
         ]) {
             const response = await probeUpgrade(listener.port, headers);
             assert.equal(response.status, 400, JSON.stringify(headers));
         }
+        await listener.stop();
         assert.deepEqual(listener.connections(), [1]);
         assert.deepEqual(listener.lookups(), []);
     });

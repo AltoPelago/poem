@@ -13,12 +13,9 @@ case "$rust_host" in
     *) suffix= ;;
 esac
 
-default_target=$PWD/implementations/rust/target
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$default_target}
-case "$CARGO_TARGET_DIR" in
-    /*) ;;
-    *) CARGO_TARGET_DIR=$PWD/$CARGO_TARGET_DIR ;;
-esac
+target=${CARGO_TARGET_DIR:-implementations/rust/target}
+CARGO_TARGET_DIR=$(node -p 'require("node:path").resolve(process.argv[1])' -- "$target")
+export CARGO_TARGET_DIR
 
 npm --prefix implementations/typescript test
 cargo test --locked --target "$rust_host" --manifest-path implementations/rust/Cargo.toml
