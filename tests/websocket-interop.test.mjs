@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { request } from 'node:http';
 import { createConnection } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { before, describe, test } from 'node:test';
@@ -109,6 +110,27 @@ for (const listenerLanguage of languages) {
 }
 
 for (const language of languages) {
+    test(language + ' listener requires the exact upgrade authority and sole protocol offer', options, async t => {
+        const listener = await openEndpoint(t, language);
+        assert.deepEqual(await probeUpgrade(listener.port, { 'Sec-WebSocket-Extensions': 'permessage-deflate' }), {
+            status: 101, protocol: 'poem.telex.v1', extensions: undefined,
+        });
+        await listener.accepted(1);
+        for (const headers of [
+            { Host: `localhost:${listener.port}` },
+            { 'Sec-WebSocket-Protocol': 'poem.telex.v1, other.v1' },
+            { 'Sec-WebSocket-Protocol': ['poem.telex.v1', 'other.v1'] },
+            { 'Sec-WebSocket-Protocol': 'poem.telex.v1, poem.telex.v1' },
+            { 'Sec-WebSocket-Protocol': ['poem.telex.v1', 'poem.telex.v1'] },
+        ]) {
+            const response = await probeUpgrade(listener.port, headers);
+            assert.equal(response.status, 400, JSON.stringify(headers));
+        }
+        await listener.stop();
+        assert.deepEqual(listener.connections(), [1]);
+        assert.deepEqual(listener.lookups(), []);
+    });
+
     for (const role of ['listener', 'connector']) {
         test(language + ' ' + role + ' matches fixture bytes and rejects stale or unrelated messages', options, async t => {
             const { endpoint, wire } = await openRawPair(t, language, role);
@@ -216,4 +238,33 @@ async function openRawPair(t, language, role) {
     const raw = await rawListener(t);
     const endpoint = await openEndpoint(t, language, raw.port);
     return { endpoint, wire: await raw.accepted() };
+}
+
+function probeUpgrade(port, overrides) {
+    return new Promise((resolve, reject) => {
+        const outgoing = request({
+            host: '127.0.0.1', port, path: '/poem', agent: false,
+            signal: AbortSignal.timeout(5_000),
+            headers: {
+                Host: `127.0.0.1:${port}`, Connection: 'Upgrade', Upgrade: 'websocket',
+                'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Protocol': 'poem.telex.v1',
+                'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', ...overrides,
+            },
+        });
+        outgoing.once('upgrade', (response, socket) => {
+            socket.destroy();
+            resolve({
+                status: response.statusCode,
+                protocol: response.headers['sec-websocket-protocol'],
+                extensions: response.headers['sec-websocket-extensions'],
+            });
+        });
+        outgoing.once('response', response => {
+            response.once('error', reject);
+            response.once('end', () => resolve({ status: response.statusCode }));
+            response.resume();
+        });
+        outgoing.once('error', reject);
+        outgoing.end();
+    });
 }

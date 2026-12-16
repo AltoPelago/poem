@@ -2,6 +2,8 @@
 
 The TypeScript and Rust implementations exercise the POEM v1 wire contract over HTTP/1.1 and WebSocket on trusted IPv4 loopback. The reference services demonstrate single-response reads and mutations and one-way queue handoff. [POEM v1 wire contract](docs/wire-v1.md)
 
+The conformance suite includes the portable fixture package, requirement coverage and one reference runner for both implementations. [POEM v1 conformance qualification](docs/conformance-v1.md)
+
 The gate record includes the verified revisions, reproduction commands, and recommended next transport. [HTTP interoperability gate](docs/http-gate.md)
 
 The WebSocket read matrix exercises overlapping reads initiated by either peer on a single connection, with mixed-language pairings and same-language controls. [WebSocket interoperability tests](docs/websocket-interop.md) · [TypeScript binding](docs/typescript-websocket.md) · [Rust binding](docs/rust-websocket.md)

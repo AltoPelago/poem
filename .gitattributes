@@ -1,7 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+tests/run-conformance-v1.sh text eol=lf
 vectors/http/*.telex text eol=lf
 vectors/http/*.bin binary
+vectors/http/manifest.json text eol=lf
 vectors/websocket/*.telex text eol=lf
 vectors/websocket/*.txt text eol=lf
 vectors/websocket/manifest.json text eol=lf
