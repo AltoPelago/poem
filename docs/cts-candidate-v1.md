@@ -17,13 +17,22 @@ The proposed import contains 19 files. The 22 manifest entries resolve to 16 dis
 
 ### Export and verify the proposed import
 
-Run from the root of a POEM checkout containing the qualified revision and this candidate. The command verifies the archive file inventory and all raw bytes, then prints the extracted package path.
+Run from the root of a POEM checkout containing the qualified revision and this candidate. The command validates the SHA-256 list, verifies the archive inventory and all raw bytes, then prints the extracted package path.
 
 ```sh
 (
     set -eu
     source_revision=623587ab19daa4c7188f56ae1d53ee79098c3938
     checksums="$PWD/docs/cts-candidate-v1.sha256"
+
+    if ! LC_ALL=C awk '
+        NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ || $0 != $1 "  " $2 { exit 1 }
+        END { if (NR != 19) exit 1 }
+    ' "$checksums"; then
+        printf '%s\n' 'Invalid candidate SHA-256 list' >&2
+        exit 1
+    fi
+
     scratch=$(mktemp -d)
     mkdir "$scratch/payload"
 
@@ -39,7 +48,7 @@ Run from the root of a POEM checkout containing the qualified revision and this 
     awk '{ print $2 }' "$checksums" > "$scratch/expected-files"
     diff -u "$scratch/expected-files" "$scratch/actual-files"
     tar -xf "$scratch/payload.tar" -C "$scratch/payload"
-    (cd "$scratch/payload" && shasum -a 256 -c "$checksums")
+    (cd "$scratch/payload" && shasum -a 256 --strict -c "$checksums")
     printf 'Verified payload at %s\n' "$scratch/payload"
 )
 ```
