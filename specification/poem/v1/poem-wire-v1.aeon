@@ -143,8 +143,8 @@ body:prose = >`
   of consumption, retention after shutdown, durability or commitment.
 
   Each configured one-way listener owns one FIFO shared across its
-  connections. The reference queue has one active worker and a configured
-  capacity of 1 through 64, counting both waiting jobs and the active job.
+  connections. The queue has one worker and a configured capacity of
+  1 through 64, counting both waiting jobs and the active job.
   When idle and unpaused, the worker takes the earliest admitted job.
   Success or failure releases the active slot. Pausing delays new starts
   while admission can continue until capacity is reached. A lost
@@ -173,9 +173,10 @@ body:prose = >`
   A successful one-way admission uses an empty HTTP/1.1 [$ 204] on the
   originating exchange. Its response omits [$ Content-Type],
   [$ Content-Encoding], [$ Content-Length] and [$ Transfer-Encoding].
-  A saturated or closed queue can return empty [$ 503] when a response is
-  possible. The initiating outcome for [$ 503] is unknown. An invalid
-  acknowledgement or another final status cannot indicate handoff.
+  The listener sends an empty [$ 503] for a saturated or closed queue
+  when the exchange can still report that decision. The initiating
+  outcome for [$ 503] is unknown. An invalid acknowledgement or another
+  final status cannot indicate handoff.
 
   Parsed requests can receive empty [$ 404] for the wrong target,
   [$ 405] for the wrong method, [$ 505] for the wrong HTTP version,
@@ -240,9 +241,10 @@ body:prose = >`
   poem.handoff.v1 <id> full
   ~~~$
 
-  [$ accepted] confirms admission. [$ full] reports a queue-full
-  rejection for an open queue. Closing the queue can instead close the
-  connection. A malformed, unrelated or stale acknowledgement, or any
+  [$ accepted] confirms admission. When an open queue rejects an eligible
+  initiation for saturation, the listener attempts one correlated [$ full]
+  acknowledgement on the originating connection. Closing the queue can
+  close the connection. A malformed, unrelated or stale acknowledgement, or any
   POEM terminal, cannot settle the pending one-way send. A connection
   failure or timeout can leave previously admitted work in the queue.
 
