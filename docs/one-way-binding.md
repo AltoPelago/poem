@@ -4,7 +4,7 @@
 
 ## Initiation
 
-Send one canonical UTF-8 Telex document with explicit `aes.complete.v1` and `aeon.document.v1`. The ordered `aeon:poem` fields carry `poem.v1`, `poem.oneway.v1`, role `initiation`, and the interaction UUID where required. The application body contains exactly one `StringLiteral` at `$.message`. An empty string is permitted by the service. The codec validates the whole document, including any other fields on that body record. Only its string value is queued. [Header contract](../README.md#experimental-wire-contract)
+Send one canonical UTF-8 Telex document with explicit `aes.complete.v1` and `aeon.document.v1`. The ordered `aeon:poem` fields carry `poem.v1`, `poem.oneway.v1`, role `initiation`, and the interaction UUID where required. The reference queue service accepts exactly one `StringLiteral` at `$.message`. An empty string is permitted by the service. The codec validates the whole document, including any other fields on that body record. Only its string value is queued. [Header contract](wire-v1.md#ordered-header)
 
 | Property | HTTP/1.1 | WebSocket |
 | --- | --- | --- |
