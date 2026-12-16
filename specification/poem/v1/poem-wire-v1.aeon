@@ -174,9 +174,9 @@ body:prose = >`
   originating exchange. Its response omits [$ Content-Type],
   [$ Content-Encoding], [$ Content-Length] and [$ Transfer-Encoding].
   The listener sends an empty [$ 503] for a saturated or closed queue
-  when the exchange can still report that decision. The initiating
-  outcome for [$ 503] is unknown. An invalid acknowledgement or another
-  final status cannot indicate handoff.
+  when the exchange can still report that decision. A [$ 503], another
+  unexpected final status, an unexpected upgrade, or an invalid
+  acknowledgement leaves the initiating handoff outcome unknown.
 
   Parsed requests can receive empty [$ 404] for the wrong target,
   [$ 405] for the wrong method, [$ 505] for the wrong HTTP version,
