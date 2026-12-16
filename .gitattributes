@@ -2,6 +2,7 @@
 * text=auto
 vectors/http/*.telex text eol=lf
 vectors/http/*.bin binary
+vectors/http/manifest.json text eol=lf
 vectors/websocket/*.telex text eol=lf
 vectors/websocket/*.txt text eol=lf
 vectors/websocket/manifest.json text eol=lf
