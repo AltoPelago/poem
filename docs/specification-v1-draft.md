@@ -1,6 +1,6 @@
 # POEM v1 specification draft
 
-The import candidate is a single AEON specification source with an AND v2 body. Its document ID is `poem-wire-v1`, its lifecycle is `draft`, and its publication flag is `false`. It retains the POEM source's MIT license and copyright notice. The specification owner decides whether to adopt the draft and when to publish it. [AEON source](../specification/poem/v1/poem-wire-v1.aeon) · [MIT license](../LICENSE) · [Specification authority](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/AUTHORITY.md)
+The import candidate is a single AEON specification source with an AND v2 body. Its document ID is `poem-wire-v1`, its lifecycle is `draft`, and its publication flag is `false`. The source includes POEM's full MIT license and copyright notice. The specification owner decides whether to adopt the draft and when to publish it. [AEON source](../specification/poem/v1/poem-wire-v1.aeon) · [MIT license](../LICENSE) · [Specification authority](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/AUTHORITY.md)
 
 ## Source revisions
 
@@ -10,7 +10,9 @@ The import candidate is a single AEON specification source with an AND v2 body. 
 | [POEM `623587ab19daa4c7188f56ae1d53ee79098c3938`](https://github.com/AltoPelago/poem/blob/623587ab19daa4c7188f56ae1d53ee79098c3938/docs/conformance-v1.md) | Qualified TypeScript and Rust reference peers, vectors and live scenarios. |
 | [POEM `1801375c8479b9a10872b94f70a52d483213c791`](https://github.com/AltoPelago/poem/blob/1801375c8479b9a10872b94f70a52d483213c791/docs/cts-candidate-v1.md) | Merged private CTS intake candidate and outstanding owner decisions. |
 | [aeonite-specs `a2ccd9f60e70ab653f078f9e25c2295d65f7b308`](https://github.com/aeonite-org/aeonite-specs/tree/a2ccd9f60e70ab653f078f9e25c2295d65f7b308) | Import rehearsal baseline containing the assigned `aeon:poem` name, header address space, AES and Telex. |
-| [aeonite-website `18138c7398caa2530e80ec23b2bf6231ddaa8717`](https://github.com/aeonite-org/aeonite-website/tree/18138c7398caa2530e80ec23b2bf6231ddaa8717) | Publisher used for the import rehearsal. |
+| [AltoPelago/aeonite-website `0bf4572d8088a28208a0d5d4bf4cf821fc3e472a`](https://github.com/AltoPelago/aeonite-website/tree/0bf4572d8088a28208a0d5d4bf4cf821fc3e472a) | Publisher used for the import rehearsal. |
+| [and-core `1df3b3c94fefaf11704df3d93ec1cfb01ec85042`](https://github.com/AltoPelago/and-core/tree/1df3b3c94fefaf11704df3d93ec1cfb01ec85042) | AND parser and renderer used by the publisher. |
+| [AEON SDK `0.18.1`](https://www.npmjs.com/package/@altopelago/aeon-sdk/v/0.18.1) and [AEOS `0.18.1`](https://www.npmjs.com/package/@altopelago/aeos-core/v/0.18.1) | Published, version-pinned AEON modules used by the publisher. |
 
 The qualified POEM revision passed 120 TypeScript tests, 42 Rust tests, 28 HTTP interoperability cases, and 44 WebSocket suite checks. The WebSocket total covers 14 read and upgrade cases, 16 mutation cases, 12 one-way cases, and two harness checks. The package verifies two manifests and all 22 fixture entries. These results cover the trusted IPv4 loopback proof and the cases and limits in the qualification record. [Reference run](cts-candidate-v1.md#reference-qualification-at-capture) · [Requirement coverage and gaps](conformance-v1.md#requirement-coverage)
 
@@ -23,10 +25,17 @@ git add sources/poem/v1/poem-wire-v1.aeon
 bash scripts/pre-commit-check.sh
 ```
 
-From the pinned website publisher checkout with its locked dependencies installed, set `candidate_specs` to the disposable specification checkout. The release CLI pins its input to `specs.lock.json`. For the import rehearsal, call the same builder with the candidate input and a temporary output directory.
+From the pinned website publisher checkout, set `candidate_specs` to the absolute path of the disposable specification checkout and `poem_and_core_checkout` to the absolute path of the pinned AND checkout. Install the publisher's locked dependencies and the pinned language packages with Node.js 24.22.2 and npm 11.19.1. The release CLI pins its input to `specs.lock.json`. The rehearsal calls the same builder with the staged input and explicitly selects its language modules.
 
 ```sh
+npm ci --ignore-scripts --no-audit --no-fund
+poem_language_deps=$(mktemp -d)
+npm install --prefix "$poem_language_deps" --ignore-scripts --no-audit --no-fund \
+    --save-exact @altopelago/aeon-sdk@0.18.1 @altopelago/aeos-core@0.18.1
 publication_output=$(mktemp -d)
+AEON_SDK_MODULE="$poem_language_deps/node_modules/@altopelago/aeon-sdk/dist/index.js" \
+AEOS_MODULE="$poem_language_deps/node_modules/@altopelago/aeos-core/dist/index.js" \
+AEON_AND_CORE_MODULE="$poem_and_core_checkout/index.mjs" \
 node --input-type=module - "$candidate_specs" "$publication_output" <<'JS'
 import assert from 'node:assert/strict';
 import { buildPublication } from './src/build.mjs';

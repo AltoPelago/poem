@@ -121,7 +121,9 @@ body:prose = >`
   The initiator sends one [$ initiation] and waits for a corresponding
   [$ application-response] or [$ protocol-error]. An application response
   may carry an empty body. A protocol error reports rejection, not a service
-  result. A terminal cannot itself cause a reply or application dispatch.
+  result. A terminal cannot cause another POEM terminal or application
+  dispatch. An HTTP listener may send an empty transport rejection for
+  an incoming terminal in a request.
 
   After a valid initiation is admitted, the responder may attempt one
   application terminal with the original policy and identifier. That result
@@ -187,6 +189,8 @@ body:prose = >`
   Before the receiver cutoff, an opted-in listener may answer that
   rejection with one correlated [$ protocol-error] under [$ 200], the
   fixed identifier [$ poem.message.invalid-metadata], and an empty body.
+  At or after the receiver cutoff, this opted-in rejection uses empty
+  [$ 408] if the exchange is still usable.
   Other metadata failures, unsupported protocol or policy, incoming
   terminals and carrier errors have no such disclosure.
 
@@ -205,7 +209,11 @@ body:prose = >`
   identifier. WebSocket allows concurrent requests in both directions.
   The reference peers remember up to 256 identifiers per initiating
   direction for the socket lifetime, with both policies sharing the
-  history. A repeated eligible inbound identifier receives silence. A new
+  history. The sender must refuse to send a new initiation with an
+  identifier it has already used on that socket in its initiating
+  direction, even after timeout or settlement. Stop issuing new identifiers
+  when the outbound history is full. A repeated eligible inbound identifier
+  receives silence. A new
   eligible identifier closes the connection if that inbound history
   already contains 256 entries.
   A new connection starts with fresh state. A peer records a validated
@@ -254,4 +262,30 @@ body:prose = >`
   v1 compatibility boundary. An incompatible change requires a new
   affected protocol, policy or binding version. The HTTP media type
   retains its literal [$ -experiment] suffix.
+
+  ## POEM source license [# poem-source-license]
+
+  ~~~$ text
+  MIT License
+
+  Copyright (c) 2026 Patrik
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+  ~~~$
 `
