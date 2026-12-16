@@ -181,11 +181,13 @@ body:prose = >`
   Parsed requests can receive empty [$ 404] for the wrong target,
   [$ 405] for the wrong method, [$ 505] for the wrong HTTP version,
   [$ 415] for unsupported representation headers, and [$ 400] for
-  invalid POEM or Telex input. A usable exchange can receive empty
-  [$ 408] when otherwise valid admission reaches its receiver cutoff
-  or [$ 500] on an internal failure. Incomplete, malformed, timed-out
-  or over-limit input can close the transport. The reference receiver
-  uses a separate three-second admission clock in its request handler.
+  invalid POEM or Telex input. When an otherwise valid initiation reaches
+  admission at or after the receiver cutoff, the receiver rejects it before
+  dispatch or queue insertion and sends empty [$ 408] if the exchange is
+  usable. An internal failure can yield empty [$ 500]. Incomplete,
+  malformed, timed-out or over-limit input can close the transport.
+  The reference receiver uses a separate three-second admission clock
+  in its request handler.
 
   A listener may opt into one disclosure case. A fully canonical
   document with the five required and valid single-response initiation
