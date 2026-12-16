@@ -37,11 +37,12 @@ Run from the root of a POEM checkout containing the qualified revision and this 
     mkdir "$scratch/payload"
 
     set --
-    while read -r digest path; do
-        set -- "$@" "$path"
+    while read -r digest member; do
+        set -- "$@" "$member"
     done < "$checksums"
     test "$#" -eq 19
-    git archive --format=tar --output="$scratch/payload.tar" "$source_revision" -- "$@"
+    git -c core.autocrlf=false -c core.eol=lf archive \
+        --format=tar --output="$scratch/payload.tar" "$source_revision" -- "$@"
     tar -tf "$scratch/payload.tar" > "$scratch/archive-paths"
     sed '/\/$/d' "$scratch/archive-paths" > "$scratch/archive-files"
     LC_ALL=C sort "$scratch/archive-files" > "$scratch/actual-files"
