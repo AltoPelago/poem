@@ -4,7 +4,7 @@
 
 ## Contract ownership
 
-This qualification starts from POEM merge `d1021512725b3828faca55f887fe08d3bc4fbbf5`. It applies POEM-0004 §4.1 and Stage 1, whose proposal text at review had SHA-256 `12111a5fef29b338145effe73c95ed09e722320c38e2bbf0d71bf16b7776141a`. The owning AEON and AES sources below are pinned to `aeonite-org/aeonite-specs` revision `3da569c14843d8c4fc21f06e32fcdfb98d25cdd5`. [Pinned POEM-0004 proposal](https://github.com/AltoPelago/roadmap/blob/51c8f3344c7ef03cfc418f29fe88cb41b00adef7/poem/proposals/poem-0004-interaction-core.md) · [Specification authority](https://github.com/aeonite-org/aeonite-specs/blob/3da569c14843d8c4fc21f06e32fcdfb98d25cdd5/AUTHORITY.md)
+This qualification starts from POEM merge `d1021512725b3828faca55f887fe08d3bc4fbbf5`. It applies POEM-0004 §4.1 and Stage 1, whose proposal text at review had SHA-256 `12111a5fef29b338145effe73c95ed09e722320c38e2bbf0d71bf16b7776141a`. The owning AEON and AES sources below are pinned to `aeonite-org/aeonite-specs` revision `3da569c14843d8c4fc21f06e32fcdfb98d25cdd5`. [Specification authority](https://github.com/aeonite-org/aeonite-specs/blob/3da569c14843d8c4fc21f06e32fcdfb98d25cdd5/AUTHORITY.md)
 
 | Owner | Rule used in this qualification | Pinned source |
 | --- | --- | --- |

@@ -12,7 +12,7 @@ The import candidate is a single AEON specification source with an AND v2 body. 
 | [POEM `623587ab19daa4c7188f56ae1d53ee79098c3938`](https://github.com/AltoPelago/poem/blob/623587ab19daa4c7188f56ae1d53ee79098c3938/docs/conformance-v1.md) | Qualified TypeScript and Rust reference peers, vectors and live scenarios. |
 | [POEM `1801375c8479b9a10872b94f70a52d483213c791`](https://github.com/AltoPelago/poem/blob/1801375c8479b9a10872b94f70a52d483213c791/docs/cts-candidate-v1.md) | Merged private CTS intake candidate and outstanding owner decisions. |
 | [aeonite-specs `a2ccd9f60e70ab653f078f9e25c2295d65f7b308`](https://github.com/aeonite-org/aeonite-specs/tree/a2ccd9f60e70ab653f078f9e25c2295d65f7b308) | Import rehearsal baseline containing the assigned `aeon:poem` name, header address space, AES and Telex. |
-| [AltoPelago/aeonite-website `0bf4572d8088a28208a0d5d4bf4cf821fc3e472a`](https://github.com/AltoPelago/aeonite-website/tree/0bf4572d8088a28208a0d5d4bf4cf821fc3e472a) | Publisher used for the import rehearsal. |
+| Website publisher `0bf4572d8088a28208a0d5d4bf4cf821fc3e472a` | Publisher used for the import rehearsal. |
 | [and-core `1df3b3c94fefaf11704df3d93ec1cfb01ec85042`](https://github.com/AltoPelago/and-core/tree/1df3b3c94fefaf11704df3d93ec1cfb01ec85042) | AND parser and renderer used by the publisher. |
 | [AEON SDK `0.18.1`](https://www.npmjs.com/package/@altopelago/aeon-sdk/v/0.18.1) and [AEOS `0.18.1`](https://www.npmjs.com/package/@altopelago/aeos-core/v/0.18.1) | Published, version-pinned AEON modules used by the publisher. |
 
@@ -58,4 +58,4 @@ The draft should appear in the validated source inventory and stay out of the pu
 
 ## Owner handoff at import
 
-The owner-approved full wire document supplies the exact specification revision for official CTS intake. The merged header assignment supplies the header name and address mapping. The CTS owners still need to approve the fixture and license import and choose how to run the live carrier and service-effect checks. ADTP remains on hold. [CTS owner decisions](cts-candidate-v1.md#decisions-for-the-owners)
+The owner-approved full wire document supplies the exact specification revision for official CTS intake. The merged header assignment supplies the header name and address mapping. The CTS owners still need to approve the fixture and license import and choose how to run the live carrier and service-effect checks. ADTP remains on hold. [CTS owner decisions](cts-candidate-v1.md#owner-decisions-at-intake)

@@ -20,7 +20,8 @@ python3 tools/cts-0.1/verify.py --cts-root ../aeonite-cts \
 Run from the POEM repository root. Choose a new receipt directory. The
 tool builds the two references from the Git blobs at
 `623587ab19daa4c7188f56ae1d53ee79098c3938` in a disposable directory.
-It uses the checked dependency locks. The Rust fixture driver adds a
+It uses the checked dependency locks and writes native build products and
+service scratch data inside that disposable directory. The Rust fixture driver adds a
 development-only base64 dependency, and the staged HTTP and WebSocket
 tests have test-only clock and scheduled-expiry controls. The adapter
 drivers exercise the native wire and service paths and check their

@@ -1,6 +1,6 @@
 # POEM v1 wire contract
 
-This freeze defines the `poem.v1` envelope, the `poem.single.v1` and `poem.oneway.v1` policies, and their Telex bindings over HTTP/1.1 and WebSocket. It uses the TypeScript and Rust implementation baseline at `cf5c4449fb72714baafd79d8d02328cdb42d8f32`. ADTP stays on hold. Publication and immutable conformance-suite adoption are separate decisions. [POEM-0004 acceptance criteria](https://github.com/AltoPelago/roadmap/blob/51c8f3344c7ef03cfc418f29fe88cb41b00adef7/poem/proposals/poem-0004-interaction-core.md#10-delivery-and-acceptance-criteria)
+This freeze defines the `poem.v1` envelope, the `poem.single.v1` and `poem.oneway.v1` policies, and their Telex bindings over HTTP/1.1 and WebSocket. It uses the TypeScript and Rust implementation baseline at `cf5c4449fb72714baafd79d8d02328cdb42d8f32`. ADTP stays on hold. The official snapshot 0.1 qualifies this binding on trusted IPv4 loopback. Formal specification publication is an owner decision. [Public qualification](public-cts.md)
 
 ## Header assignment and representation
 
