@@ -1,18 +1,21 @@
 # Persistent WebSocket binding gate
 
+> Historical revision labels record the original evidence. POEM source links use the
+> corresponding commits in the current repository. [History and CTS receipts](public-cts.md)
+
 **Passed on 9 December 2026** on trusted IPv4 loopback. TypeScript and Rust interoperated over a persistent HTTP/1.1 WebSocket upgrade for bidirectional reads, counter mutations, and one-way queue handoff. The same-language controls passed in both runtimes. ADTP stays on hold.
 
 ## Revisions and inputs
 
-The tested merge was `6b6ed0b43a628218722eb3d038a6142a588423b7`. Its source tree, `3566a58900d2f23528011b6ecd4633757175472b`, is identical to the reviewed PR #16 head. [Merged source](https://github.com/AltoPelago/poem/tree/6b6ed0b43a628218722eb3d038a6142a588423b7)
+The tested merge was `6b6ed0b43a628218722eb3d038a6142a588423b7`. Its source tree, `3566a58900d2f23528011b6ecd4633757175472b`, is identical to the reviewed PR #16 head. [Merged source](https://github.com/AltoPelago/poem/tree/f9cfa010fe23b5442c158f9ce2fabb5688c4bea0)
 
 | Milestone | Merged revision | Reviewed PR head |
 | --- | --- | --- |
-| TypeScript bidirectional read [#12](https://github.com/AltoPelago/poem/pull/12) | `81b340563e7b2bea379e128fb86e40170cb0a661` | `605fe2f9ba6847bce7ce23f3c511c7dc094c894f` |
-| Rust bidirectional read [#13](https://github.com/AltoPelago/poem/pull/13) | `11eee3418f4a512da7ee86a9a517c7f496a1095e` | `40d4c817eb97a8ccff39a08c41ea3acc517e46fa` |
-| Read interoperability [#14](https://github.com/AltoPelago/poem/pull/14) | `39097cde9fc41522100fe47d441f2a07dbc04820` | `7dc5ae35f203a3c5bd3e184610b69ffd9563a402` |
-| Counter mutation [#15](https://github.com/AltoPelago/poem/pull/15) | `d7a71f4df09c05d8bbdfc726f20ce8c2e1c9b161` | `38965116f3fb87ac60d01439886efdf0b52958e4` |
-| One-way queue handoff [#16](https://github.com/AltoPelago/poem/pull/16) | `6b6ed0b43a628218722eb3d038a6142a588423b7` | `bd499a08f12b774d658af2b4de874c6b827dd096` |
+| TypeScript bidirectional read [#12](https://github.com/AltoPelago/poem/commit/ce42b9b07e13bbdd9b4c7d2ad40b4224f41690fe) | `81b340563e7b2bea379e128fb86e40170cb0a661` | `605fe2f9ba6847bce7ce23f3c511c7dc094c894f` |
+| Rust bidirectional read [#13](https://github.com/AltoPelago/poem/commit/3cf6621b11169b38b001edb71586b85955822531) | `11eee3418f4a512da7ee86a9a517c7f496a1095e` | `40d4c817eb97a8ccff39a08c41ea3acc517e46fa` |
+| Read interoperability [#14](https://github.com/AltoPelago/poem/commit/71a14c498cc21c6332c2a88914151431d9c3d18f) | `39097cde9fc41522100fe47d441f2a07dbc04820` | `7dc5ae35f203a3c5bd3e184610b69ffd9563a402` |
+| Counter mutation [#15](https://github.com/AltoPelago/poem/commit/64f191e02c86ed84f27f48eb543b165053d6794b) | `d7a71f4df09c05d8bbdfc726f20ce8c2e1c9b161` | `38965116f3fb87ac60d01439886efdf0b52958e4` |
+| One-way queue handoff [#16](https://github.com/AltoPelago/poem/commit/fcee86e906422dfbab9ab06b2cc1d504d081d58f) | `6b6ed0b43a628218722eb3d038a6142a588423b7` | `bd499a08f12b774d658af2b4de874c6b827dd096` |
 
 The gate used macOS 26.3.1 (a), build 25D771280a, on arm64. The TypeScript runtime was Node.js 24.22.2 with npm 11.19.1, TypeScript 7.0.2, `ws` 8.23.1, `@altopelago/aeon-aes` 0.18.2 and Node's SQLite 3.53.4. Rust used rustc and Cargo 1.93.1 on `aarch64-apple-darwin`, `altopelago-aes-telex` 0.4.1, Hyper 1.13.1, Tokio 1.54.1, Tokio Tungstenite and Tungstenite 0.30.0, and rusqlite 0.43.0 with bundled SQLite 3.54.1.
 
@@ -51,7 +54,7 @@ Run from the repository root with the above toolchains, populated npm and Cargo 
 ```sh
 (
   set -eu
-  revision=${revision:-6b6ed0b43a628218722eb3d038a6142a588423b7}
+  revision=${revision:-f9cfa010fe23b5442c158f9ce2fabb5688c4bea0}
   archive_dir=$(mktemp -d)
   case "$archive_dir" in
       /*) ;;

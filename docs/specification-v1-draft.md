@@ -1,5 +1,8 @@
 # POEM v1 specification draft
 
+> Historical revision labels record the original evidence. POEM source links use the
+> corresponding commits in the current repository. [History and CTS receipts](public-cts.md)
+
 This page records the original import rehearsal. The [canonical draft](https://github.com/aeonite-org/aeonite-specs/blob/7949e346e83a3ba7d378664ef2444c69ef12b3ae/sources/poem/v1/poem-wire-v1.aeon) and [stable CTS](public-cts.md) have since been adopted.
 
 The import candidate is a single AEON specification source with an AND v2 body. Its document ID is `poem-wire-v1`, its lifecycle is `draft`, and its publication flag is `false`. The source includes POEM's full MIT license and copyright notice. The specification owner decides whether to adopt the draft and when to publish it. [AEON source](../specification/poem/v1/poem-wire-v1.aeon) · [MIT license](../LICENSE) · [Specification authority](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/AUTHORITY.md)
@@ -8,9 +11,9 @@ The import candidate is a single AEON specification source with an AND v2 body. 
 
 | Revision | Role in this draft |
 | --- | --- |
-| [POEM `fee7d72bf32d4fa9fe129099706099ecff776851`](https://github.com/AltoPelago/poem/tree/fee7d72bf32d4fa9fe129099706099ecff776851/docs) | Frozen envelope, policy state machines and transport bindings. |
-| [POEM `623587ab19daa4c7188f56ae1d53ee79098c3938`](https://github.com/AltoPelago/poem/blob/623587ab19daa4c7188f56ae1d53ee79098c3938/docs/conformance-v1.md) | Qualified TypeScript and Rust reference peers, vectors and live scenarios. |
-| [POEM `1801375c8479b9a10872b94f70a52d483213c791`](https://github.com/AltoPelago/poem/blob/1801375c8479b9a10872b94f70a52d483213c791/docs/cts-candidate-v1.md) | Merged private CTS intake candidate and outstanding owner decisions. |
+| [POEM `fee7d72bf32d4fa9fe129099706099ecff776851`](https://github.com/AltoPelago/poem/tree/bf4287648506c850ffb233c78823911659630bbb/docs) | Frozen envelope, policy state machines and transport bindings. |
+| [POEM `623587ab19daa4c7188f56ae1d53ee79098c3938`](https://github.com/AltoPelago/poem/blob/a8077c3487584eda509e35e635ed8918f9e0c05f/docs/conformance-v1.md) | Qualified TypeScript and Rust reference peers, vectors and live scenarios. |
+| [POEM `1801375c8479b9a10872b94f70a52d483213c791`](https://github.com/AltoPelago/poem/blob/942ee3e48ca281dd3c80639285c02149c79a6a30/docs/cts-candidate-v1.md) | Merged private CTS intake candidate and outstanding owner decisions. |
 | [aeonite-specs `a2ccd9f60e70ab653f078f9e25c2295d65f7b308`](https://github.com/aeonite-org/aeonite-specs/tree/a2ccd9f60e70ab653f078f9e25c2295d65f7b308) | Import rehearsal baseline containing the assigned `aeon:poem` name, header address space, AES and Telex. |
 | Website publisher `0bf4572d8088a28208a0d5d4bf4cf821fc3e472a` | Publisher used for the import rehearsal. |
 | [and-core `1df3b3c94fefaf11704df3d93ec1cfb01ec85042`](https://github.com/AltoPelago/and-core/tree/1df3b3c94fefaf11704df3d93ec1cfb01ec85042) | AND parser and renderer used by the publisher. |

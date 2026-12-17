@@ -1,19 +1,22 @@
 # POEM HTTP interoperability gate
 
+> Historical revision labels record the original evidence. POEM source links use the
+> corresponding commits in the current repository. [History and CTS receipts](public-cts.md)
+
 **Passed on 9 December 2026.** TypeScript and Rust reproduced the experimental HTTP/1.1 binding in both directions over trusted IPv4 loopback. The native suites also ran all ten shared HTTP cases against each implementation. [Experimental binding](reference-implementation.md#experimental-wire-contract) · [Shared vectors](../vectors/http/README.md)
 
 ## Verified revisions
 
 | Milestone | Exact revision |
 | --- | --- |
-| TypeScript gate baseline, merge of PR #6 | [`1bd711a98b0a896176041af2543238c64a9b3693`](https://github.com/AltoPelago/poem/commit/1bd711a98b0a896176041af2543238c64a9b3693) |
-| Shared vectors and TypeScript gate record, merge of PR #7 | [`e255d678f3cee4b1215d486b713a16c72b54dbe5`](https://github.com/AltoPelago/poem/commit/e255d678f3cee4b1215d486b713a16c72b54dbe5) |
-| Rust Telex baseline, merge of PR #8 | [`a11ab2d5941785c529e50d4859f037b97a0999c8`](https://github.com/AltoPelago/poem/commit/a11ab2d5941785c529e50d4859f037b97a0999c8) |
-| Rust HTTP baseline, merge of PR #9 | [`4c422dc7bb3b4d432a2c08514c977981a5e049f3`](https://github.com/AltoPelago/poem/commit/4c422dc7bb3b4d432a2c08514c977981a5e049f3) |
-| Independently reviewed PR #10 head | [`26efacc86b005587fec5bb9056a29229f044edec`](https://github.com/AltoPelago/poem/commit/26efacc86b005587fec5bb9056a29229f044edec) |
-| HTTP interoperability gate rerun, merge of PR #10 | [`aa12d40b298e2c5ad4f035f5b34b01bfbc4fbcc7`](https://github.com/AltoPelago/poem/commit/aa12d40b298e2c5ad4f035f5b34b01bfbc4fbcc7) |
+| TypeScript gate baseline, merge of PR #6 | [`1bd711a98b0a896176041af2543238c64a9b3693`](https://github.com/AltoPelago/poem/commit/ad57673a7bcec193910d3031cf177bb392804062) |
+| Shared vectors and TypeScript gate record, merge of PR #7 | [`e255d678f3cee4b1215d486b713a16c72b54dbe5`](https://github.com/AltoPelago/poem/commit/52e16598a4fe7c814b0288b85daac21181c10cb7) |
+| Rust Telex baseline, merge of PR #8 | [`a11ab2d5941785c529e50d4859f037b97a0999c8`](https://github.com/AltoPelago/poem/commit/ccf6a3fa3f5b7ecd69165bd912e0ca950a338f71) |
+| Rust HTTP baseline, merge of PR #9 | [`4c422dc7bb3b4d432a2c08514c977981a5e049f3`](https://github.com/AltoPelago/poem/commit/a96ad49511d32745a7163e2c7f2a9b8855163a68) |
+| Independently reviewed PR #10 head | [`26efacc86b005587fec5bb9056a29229f044edec`](https://github.com/AltoPelago/poem/commit/4276645ce7310fd0ddb72c2ca3a4af91a13dd398) |
+| HTTP interoperability gate rerun, merge of PR #10 | [`aa12d40b298e2c5ad4f035f5b34b01bfbc4fbcc7`](https://github.com/AltoPelago/poem/commit/8bd33bca71b80145c6e02e568a2ae3c3fad75cd6) |
 
-The PR #10 merge tree matches its reviewed head. The gate rerun used the merge revision. The earlier Node 20.0.0 results, including its one-way parser difference, are recorded against the TypeScript-only baseline. [PR #10 verification](https://github.com/AltoPelago/poem/pull/10#issuecomment-7542042504) · [Earlier TypeScript gate](typescript-http-gate.md)
+The PR #10 merge tree matches its reviewed head. The gate rerun used the merge revision. The earlier Node 20.0.0 results, including its one-way parser difference, are recorded against the TypeScript-only baseline. [Earlier TypeScript gate](typescript-http-gate.md)
 
 | Gate input | SHA-256 |
 | --- | --- |
@@ -30,7 +33,7 @@ Use Node.js 24.22.2 and Rust 1.93.1. Run this block from a clone containing the 
 ```sh
 (
     set -eu
-    revision=aa12d40b298e2c5ad4f035f5b34b01bfbc4fbcc7
+    revision=8bd33bca71b80145c6e02e568a2ae3c3fad75cd6
     archive_dir=$(mktemp -d)
     git archive --output="$archive_dir/gate.tar" "$revision"
     tar -xf "$archive_dir/gate.tar" -C "$archive_dir"

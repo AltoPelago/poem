@@ -13,7 +13,7 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 REPOSITORY = TOOLS.parents[1]
-REFERENCE = "623587ab19daa4c7188f56ae1d53ee79098c3938"
+REFERENCE = "33b2809f9eaead478a3eb6f3040c4555710c1134"
 SNAPSHOT = "poem-cts-v1-snapshot-0.1"
 RUST_EXAMPLES = (
     "public_cts", "http_staged_cts", "public_websocket_cts",
