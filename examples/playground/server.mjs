@@ -48,12 +48,36 @@ async function readCommand(request) {
     }
 }
 
-function createBinding(queue, read, increment, send, recent) {
+async function openPeer(server, stop) {
+    const connect = () => ws.connectWebSocketPeer(server.port, () => undefined);
+    let peer = await connect();
+    let pending;
+    stop.push(async () => {
+        await pending?.catch(() => {}); // A failed reconnect leaves the previous peer closed.
+        await peer.close();
+    });
+    return {
+        async run(operation) {
+            await pending;
+            return operation(peer);
+        },
+        reconnect() {
+            pending ??= (async () => {
+                await peer.close();
+                peer = await connect();
+            })().finally(() => { pending = undefined; });
+            return pending;
+        },
+    };
+}
+
+function createBinding(queue, read, increment, send, recent, reconnect) {
     let paused = false;
     return {
         state: () => ({ paused, recent }),
         async run(action, value) {
             switch (action) {
+                case 'reconnect': return reconnect();
                 case 'read': return read(value);
                 case 'increment': return increment();
                 case 'send': return send(value);
@@ -116,21 +140,20 @@ export async function startPlayground() {
         stop.push(() => wsMutation.close());
         const wsQueue = await ws.listenWebSocketOneWayServer(message => recordDelivery(wsRecent, message), { capacity: CAPACITY });
         stop.push(() => wsQueue.close());
-        const peers = [];
-        for (const server of [wsRead, wsMutation, wsQueue]) {
-            const peer = await ws.connectWebSocketPeer(server.port, () => undefined);
-            peers.push(peer);
-            stop.push(() => peer.close());
-        }
-        const [readPeer, mutationPeer, queuePeer] = peers;
+        const readPeer = await openPeer(wsRead, stop);
+        const mutationPeer = await openPeer(wsMutation, stop);
+        const queuePeer = await openPeer(wsQueue, stop);
         const readPort = httpRead.address().port;
         const mutationPort = httpMutation.address().port;
         const queuePort = httpQueue.server.address().port;
         const bindings = new Map([
             ['http', createBinding(httpQueue, key => http.readKey(readPort, key),
                 () => http.incrementCounter(mutationPort), message => http.sendOneWay(queuePort, message), httpRecent)],
-            ['websocket', createBinding(wsQueue, key => readPeer.readKey(key),
-                () => mutationPeer.incrementCounter(), message => queuePeer.sendOneWay(message), wsRecent)],
+            ['websocket', createBinding(wsQueue, key => readPeer.run(peer => peer.readKey(key)),
+                () => mutationPeer.run(peer => peer.incrementCounter()),
+                message => queuePeer.run(peer => peer.sendOneWay(message)), wsRecent, async () => {
+                    await Promise.all([readPeer.reconnect(), mutationPeer.reconnect(), queuePeer.reconnect()]);
+                })],
         ]);
         const state = () => ({
             counter: store.read().toString(),
@@ -186,8 +209,9 @@ export async function startPlayground() {
                 const command = await readCommand(request);
                 const binding = bindings.get(command?.binding);
                 const action = command?.action;
-                if (binding && ['read', 'increment', 'send', 'pause', 'resume'].includes(action) &&
-                    (!['read', 'send'].includes(action) || typeof command.value === 'string')) {
+                const allowed = ['read', 'increment', 'send', 'pause', 'resume'].includes(action) ||
+                    (action === 'reconnect' && command?.binding === 'websocket');
+                if (binding && allowed && (!['read', 'send'].includes(action) || typeof command.value === 'string')) {
                     const outcome = await binding.run(action, command.value);
                     reply(response, 200, { outcome, state: state() });
                     return;

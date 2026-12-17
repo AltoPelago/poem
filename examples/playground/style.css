@@ -30,7 +30,8 @@ form { margin-block: .4rem .7rem; }
 #refresh { font-size: .85rem; }
 #queue-toggle, #refresh { background: #fff; color: #174e45; }
 #queue-toggle:hover:enabled, #refresh:hover:enabled { background: #e3f0ea; }
-.hint, #status, #empty-queue { color: #45605b; font-size: .93rem; }
+#refresh-error:empty { display: none; }
+.hint, #status, #empty-queue, #refresh-error { color: #45605b; font-size: .93rem; }
 dl { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-block: 0; padding-bottom: .8rem; border-bottom: 1px solid #d4dfd8; }
 dt { font-size: .85rem; }
 dd { margin: 0; font-family: ui-monospace, monospace; }

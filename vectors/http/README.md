@@ -1,6 +1,6 @@
 # Shared POEM HTTP vectors
 
-Use [manifest.json](manifest.json) with the [experimental binding](../../README.md#experimental-wire-contract). Version `1` describes the byte fixtures and the expected results for an independent HTTP implementation.
+Use [manifest.json](manifest.json) with the [experimental binding](../../docs/reference-implementation.md#experimental-wire-contract). Version `1` describes the byte fixtures and the expected results for an independent HTTP implementation.
 
 ## Byte and codec checks
 

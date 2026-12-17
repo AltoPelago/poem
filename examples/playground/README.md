@@ -21,7 +21,10 @@ Ctrl-C to stop it.
 
 The page calls a local gateway. The gateway uses the TypeScript reference
 clients and servers for actual POEM traffic. It opens separate persistent
-WebSocket connections for the read, mutation and handoff services. The counter
+WebSocket connections for the read, mutation and handoff services. Each
+connection has a lifetime limit of 256 interaction IDs. Use **Reconnect
+WebSocket** to start fresh sessions without resetting the counter or queues.
+Reconnect does not retry prior interactions. The counter
 uses temporary SQLite storage, shared across transports and discarded when the
 playground stops. Each transport has its own queue with two slots and displays
 the eight most recent deliveries. A handoff confirms admission to the queue.

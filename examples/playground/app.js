@@ -2,15 +2,19 @@ const binding = document.querySelector('#binding');
 const counter = document.querySelector('#counter');
 const queue = document.querySelector('#queue');
 const toggle = document.querySelector('#queue-toggle');
+const reconnect = document.querySelector('#reconnect');
 const processed = document.querySelector('#processed');
 const emptyQueue = document.querySelector('#empty-queue');
+const refreshError = document.querySelector('#refresh-error');
 const status = document.querySelector('#status');
 const outcome = document.querySelector('#outcome');
 const buttons = document.querySelectorAll('button');
 let state;
 
 function showState() {
+    refreshError.textContent = '';
     const selected = state.queues[binding.value];
+    reconnect.hidden = binding.value !== 'websocket';
     counter.textContent = state.counter;
     queue.textContent = (selected.paused ? 'Paused' : 'Running') + ' · capacity ' + state.capacity;
     toggle.textContent = selected.paused ? 'Resume queue' : 'Pause queue';
@@ -42,8 +46,8 @@ async function run(action, value) {
         state = result.state;
         showState();
         status.textContent = transport + ' · ' + action;
-        outcome.textContent = result.outcome ? JSON.stringify(result.outcome, null, 2) :
-            (action === 'pause' ? 'Queue paused.' : 'Queue resumed.');
+        const messages = { pause: 'Queue paused.', resume: 'Queue resumed.', reconnect: 'WebSocket connections reopened.' };
+        outcome.textContent = result.outcome ? JSON.stringify(result.outcome, null, 2) : messages[action];
     } catch (error) {
         status.textContent = transport + ' · ' + action + ' failed';
         outcome.textContent = error.message;
@@ -66,6 +70,7 @@ try {
     toggle.addEventListener('click', () => {
         void run(state.queues[binding.value].paused ? 'resume' : 'pause');
     });
+    reconnect.addEventListener('click', () => { void run('reconnect'); });
     binding.addEventListener('change', showState);
     document.querySelector('#refresh').addEventListener('click', async () => {
         for (const button of buttons) button.disabled = true;
@@ -73,8 +78,7 @@ try {
             state = await request('/state');
             showState();
         } catch (error) {
-            status.textContent = 'Could not refresh observations';
-            outcome.textContent = error.message;
+            refreshError.textContent = 'Could not refresh observations. ' + error.message;
         } finally {
             for (const button of buttons) button.disabled = false;
         }

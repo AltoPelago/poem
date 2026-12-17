@@ -109,3 +109,29 @@ test('the local gateway serves its assets and rejects invalid commands before di
     assert.equal(status, 403);
     assert.equal((await state()).counter, '0');
 });
+
+test('reconnecting starts fresh WebSocket sessions without resetting services', async t => {
+    const { act } = await start(t);
+    const outcomes = {};
+    for (let id = 0; id < 256; id++) {
+        const [read, increment, send] = await Promise.all([
+            act('websocket', 'read', 'welcome'),
+            act('websocket', 'increment'),
+            act('websocket', 'send', 'queued'),
+        ]);
+        assert.equal(read.outcome.kind, 'application');
+        assert.equal(increment.outcome.kind, 'application');
+        assert.deepEqual(send.outcome, { kind: 'handed-off' });
+    }
+    for (const [action, value] of [['read', 'counter'], ['increment'], ['send', 'after limit']]) {
+        outcomes[action] = (await act('websocket', action, value)).outcome;
+    }
+    assert.deepEqual(Object.values(outcomes), Array(3).fill({ kind: 'unknown', reason: 'capacity' }));
+    await act('websocket', 'pause');
+    const reopened = await act('websocket', 'reconnect');
+    assert.equal(reopened.state.queues.websocket.paused, true);
+    assert.equal(reopened.state.counter, '256');
+    assert.equal((await act('websocket', 'read', 'counter')).outcome.body[0].value, '256');
+    assert.equal((await act('websocket', 'increment')).state.counter, '257');
+    assert.deepEqual((await act('websocket', 'send', 'new session')).outcome, { kind: 'handed-off' });
+});
