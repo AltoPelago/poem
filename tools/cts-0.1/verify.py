@@ -15,6 +15,10 @@ TOOLS = Path(__file__).resolve().parent
 REPOSITORY = TOOLS.parents[1]
 REFERENCE = "623587ab19daa4c7188f56ae1d53ee79098c3938"
 SNAPSHOT = "poem-cts-v1-snapshot-0.1"
+RUST_EXAMPLES = (
+    "public_cts", "http_staged_cts", "public_websocket_cts",
+    "public_websocket_staged_cts", "websocket_session_cts",
+)
 DRIVERS = {
     "ts": ("typescript", "adeb32c7434cd970aa3fb5d9e4648d3e33f6bdb13d69f7441839a268af0cc1b9"),
     "rust": ("rust", "ea4adbd856c605ffea996dd7c4e7e6e80b72b12f6ceeb55e270ae1fe23719b45"),
@@ -30,14 +34,14 @@ def build(source: Path, env: dict[str, str]) -> None:
     subprocess.run([
         "cargo", "build", "--locked", "--manifest-path", "implementations/rust/Cargo.toml",
         "--target-dir", str(rust_target), "--target", "host-tuple",
-        "--example", "public_cts", "--example", "http_staged_cts", "--example", "public_websocket_cts",
-        "--example", "public_websocket_staged_cts", "--example", "websocket_session_cts",
+        *(argument for name in RUST_EXAMPLES for argument in ("--example", name)),
     ], check=True, cwd=source, env=env)
     # Keep the sealed driver launcher path independent of the host triple.
     (host_examples,) = rust_target.glob("*/debug/examples")
     driver_path = rust_target / "debug/examples"
-    driver_path.parent.mkdir(exist_ok=True)
-    driver_path.symlink_to(host_examples, target_is_directory=True)
+    driver_path.mkdir(parents=True, exist_ok=True)
+    for name in RUST_EXAMPLES:
+        (host_examples / name).replace(driver_path / name)
 
 
 def verify(source: Path, runner: Path, specs: Path, receipts: Path, env: dict[str, str]) -> int:
@@ -72,7 +76,7 @@ def main() -> int:
         service_scratch = source / "service-scratch"
         service_scratch.mkdir()
         env = dict(os.environ, TMPDIR=str(service_scratch), NODE_COMPILE_CACHE=str(source / "node-compile-cache"))
-        env["CARGO_BUILD_BUILD_DIR"] = str(source / "implementations/rust/target")
+        env["CARGO_BUILD_BUILD_DIR"] = str(source / "cargo-build")
         stage_reference(REPOSITORY, REFERENCE, source)
         shutil.copytree(TOOLS / "drivers", source, dirs_exist_ok=True)
         subprocess.run(["git", "apply", str(TOOLS / "rust-test-support.patch")], check=True, cwd=source)
