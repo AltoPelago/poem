@@ -23,15 +23,21 @@ DRIVERS = {
 
 def build(source: Path, env: dict[str, str]) -> None:
     typescript = source / "implementations/typescript"
+    rust_target = source / "implementations/rust/target"
     subprocess.run(["npm", "--prefix", str(typescript), "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
                    check=True, cwd=source, env=env)
     subprocess.run(["npm", "--prefix", str(typescript), "run", "build"], check=True, cwd=source, env=env)
     subprocess.run([
         "cargo", "build", "--locked", "--manifest-path", "implementations/rust/Cargo.toml",
-        "--target-dir", "implementations/rust/target",
+        "--target-dir", str(rust_target), "--target", "host-tuple",
         "--example", "public_cts", "--example", "http_staged_cts", "--example", "public_websocket_cts",
         "--example", "public_websocket_staged_cts", "--example", "websocket_session_cts",
     ], check=True, cwd=source, env=env)
+    # Keep the sealed driver launcher path independent of the host triple.
+    (host_examples,) = rust_target.glob("*/debug/examples")
+    driver_path = rust_target / "debug/examples"
+    driver_path.parent.mkdir(exist_ok=True)
+    driver_path.symlink_to(host_examples, target_is_directory=True)
 
 
 def verify(source: Path, runner: Path, specs: Path, receipts: Path, env: dict[str, str]) -> int:
@@ -66,6 +72,7 @@ def main() -> int:
         service_scratch = source / "service-scratch"
         service_scratch.mkdir()
         env = dict(os.environ, TMPDIR=str(service_scratch), NODE_COMPILE_CACHE=str(source / "node-compile-cache"))
+        env["CARGO_BUILD_BUILD_DIR"] = str(source / "implementations/rust/target")
         stage_reference(REPOSITORY, REFERENCE, source)
         shutil.copytree(TOOLS / "drivers", source, dirs_exist_ok=True)
         subprocess.run(["git", "apply", str(TOOLS / "rust-test-support.patch")], check=True, cwd=source)
