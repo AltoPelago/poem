@@ -4,9 +4,9 @@ The TypeScript and Rust implementations exercise the POEM v1 wire contract over 
 
 The conformance suite includes the portable fixture package, requirement coverage and one reference runner for both implementations. [POEM v1 conformance qualification](docs/conformance-v1.md)
 
-The CTS intake candidate pins the qualified revision, portable bytes, and remaining owner decisions. [POEM v1 CTS intake candidate](docs/cts-candidate-v1.md)
+The public snapshot 0.1 qualification gate passed all 59 cases for both reference implementations. [Reproduce the public CTS results](docs/public-cts.md)
 
-The normative draft prepares the frozen wire contract for review by the specification owners. [POEM v1 specification draft and import instructions](docs/specification-v1-draft.md)
+The stable corpus and gate live in [aeonite-cts](https://github.com/aeonite-org/aeonite-cts/blob/6158eec1aa6545d4902f343704d90cc4700e3259/docs/protocol/v1/lane-poem.md). The canonical wire source lives in [aeonite-specs](https://github.com/aeonite-org/aeonite-specs/blob/7949e346e83a3ba7d378664ef2444c69ef12b3ae/sources/poem/v1/poem-wire-v1.aeon). ADTP stays on hold.
 
 The gate record includes the verified revisions, reproduction commands, and recommended next transport. [HTTP interoperability gate](docs/http-gate.md)
 
