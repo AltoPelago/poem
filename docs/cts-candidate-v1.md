@@ -1,6 +1,6 @@
 # POEM v1 CTS intake candidate
 
-This is a private review packet for the proposed `poem-cts-v1-snapshot-0.1` target. It captures the reviewed POEM v1 Telex corpus and qualification on HTTP/1.1 and WebSocket over trusted IPv4 loopback. Official specification publication and CTS adoption require their respective owners’ decisions. ADTP stays on hold. [CTS snapshot versioning](https://github.com/aeonite-org/aeonite-cts/blob/9be97779da31eea9d5c7263f25de9f1671d75e95/docs/cts-snapshot-versioning.md)
+This records the intake candidate for `poem-cts-v1-snapshot-0.1` and the original loopback qualification. The official snapshot has since been adopted. See the [current public qualification instructions](public-cts.md) for the stable gate. ADTP stays on hold. [CTS snapshot versioning](https://github.com/aeonite-org/aeonite-cts/blob/9be97779da31eea9d5c7263f25de9f1671d75e95/docs/cts-snapshot-versioning.md)
 
 ## Authority and source pins
 
@@ -73,7 +73,7 @@ npm --prefix implementations/typescript ci --offline --ignore-scripts --no-audit
 CARGO_NET_OFFLINE=true sh tests/run-conformance-v1.sh
 ```
 
-## Decisions for the owners
+## Owner decisions at intake
 
 1. Establish the canonical normative POEM v1 document in `aeonite-specs` and record the exact approved revision for the CTS. The header assignment draft covers the header member. The wire freeze in POEM supplies the envelope and bindings for that specification decision. [Specification authority](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/AUTHORITY.md)
 2. Approve the proposed import and its license notice, and choose how the official CTS expresses live transport and effect assertions. The portable payload pins the raw input and expectations available today. Read and mutation terminals, one-way acknowledgements, deadlines and disconnects also require their staged transport scenarios. [Conformance coverage](https://github.com/AltoPelago/poem/blob/623587ab19daa4c7188f56ae1d53ee79098c3938/docs/conformance-v1.md#requirement-coverage)

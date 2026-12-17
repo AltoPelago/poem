@@ -1,0 +1,101 @@
+--- a/implementations/rust/Cargo.toml
++++ b/implementations/rust/Cargo.toml
+@@ -17,6 +17,7 @@
+ uuid = { version = "=1.29.3", features = ["v4"] }
+ 
+ [dev-dependencies]
++base64 = "=0.22.1"
+ serde = { version = "=1.0.230", features = ["derive"] }
+ serde_json = "=1.0.157"
+ sha2 = "=0.11.3"
+--- a/implementations/rust/Cargo.lock
++++ b/implementations/rust/Cargo.lock
+@@ -16,6 +16,12 @@
+ version = "1.1.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
++
++[[package]]
++name = "base64"
++version = "0.22.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+ 
+ [[package]]
+ name = "bitflags"
+@@ -363,6 +369,7 @@
+ version = "0.1.0"
+ dependencies = [
+  "altopelago-aes-telex",
++ "base64",
+  "futures-util",
+  "http-body-util",
+  "hyper",
+--- a/implementations/rust/src/http/mod.rs
++++ b/implementations/rust/src/http/mod.rs
+@@ -79,3 +79,5 @@
+         assert!(expired(deadline));
+     }
+ }
++
++pub use client::staged_http_hold_expiry;
+--- a/implementations/rust/src/http/client.rs
++++ b/implementations/rust/src/http/client.rs
+@@ -1,4 +1,8 @@
+ use std::time::Duration;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++static HOLD_CTS_EXPIRY: AtomicBool = AtomicBool::new(false);
++pub fn staged_http_hold_expiry(hold: bool) { HOLD_CTS_EXPIRY.store(hold, Ordering::Relaxed); }
+ 
+ use aes_telex::TelexRecord;
+ use http_body_util::Full;
+@@ -142,7 +146,7 @@
+     complete: impl FnOnce(Bytes) -> Result<T, Unknown>,
+ ) -> Result<T, Unknown> {
+     let deadline = Instant::now() + timeout;
+-    let result = timeout_at(deadline, async {
++    let pending = async {
+         let stream = TcpStream::connect((HOST, port))
+             .await
+             .map_err(|_| Unknown::Transport)?;
+@@ -196,8 +200,12 @@
+             return Err(Unknown::Transport);
+         }
+         complete(bytes)
+-    })
+-    .await;
++    };
++    let result = if HOLD_CTS_EXPIRY.load(Ordering::Relaxed) {
++        Ok(pending.await)
++    } else {
++        timeout_at(deadline, pending).await
++    };
+     if expired(deadline) {
+         return Err(Unknown::Timeout);
+     }
+--- a/implementations/rust/src/websocket/mod.rs
++++ b/implementations/rust/src/websocket/mod.rs
+@@ -341,3 +341,8 @@
+         assert_eq!(CounterStore::open(path).unwrap().read().unwrap(), 1);
+     }
+ }
++
++#[doc(hidden)]
++pub fn staged_cts_hold_expiry(held: bool) {
++    session::CTS_HOLD_EXPIRY.store(held, std::sync::atomic::Ordering::Relaxed);
++}
+--- a/implementations/rust/src/websocket/session.rs
++++ b/implementations/rust/src/websocket/session.rs
+@@ -627,7 +627,11 @@
+     }
+ }
+ 
++pub static CTS_HOLD_EXPIRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ async fn wake_at(deadline: Option<Instant>) {
++    if CTS_HOLD_EXPIRY.load(std::sync::atomic::Ordering::Relaxed) {
++        std::future::pending::<()>().await;
++    }
+     match deadline {
+         Some(deadline) => sleep_until(deadline).await,
+         None => pending().await,

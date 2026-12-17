@@ -1,5 +1,7 @@
 # POEM v1 specification draft
 
+This page records the original import rehearsal. The [canonical draft](https://github.com/aeonite-org/aeonite-specs/blob/7949e346e83a3ba7d378664ef2444c69ef12b3ae/sources/poem/v1/poem-wire-v1.aeon) and [stable CTS](public-cts.md) have since been adopted.
+
 The import candidate is a single AEON specification source with an AND v2 body. Its document ID is `poem-wire-v1`, its lifecycle is `draft`, and its publication flag is `false`. The source includes POEM's full MIT license and copyright notice. The specification owner decides whether to adopt the draft and when to publish it. [AEON source](../specification/poem/v1/poem-wire-v1.aeon) · [MIT license](../LICENSE) · [Specification authority](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/AUTHORITY.md)
 
 ## Source revisions
@@ -54,6 +56,6 @@ JS
 
 The draft should appear in the validated source inventory and stay out of the published document set. The reference rehearsal expects 113 source documents and 92 published documents. The `related` metadata records the unpublished header contracts. The body links to the published AES and Telex documents. [Source checks](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/scripts/pre-commit-check.sh) · [Publication metadata](https://github.com/aeonite-org/aeonite-specs/tree/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/publication)
 
-## Owner handoff
+## Owner handoff at import
 
 The owner-approved full wire document supplies the exact specification revision for official CTS intake. The merged header assignment supplies the header name and address mapping. The CTS owners still need to approve the fixture and license import and choose how to run the live carrier and service-effect checks. ADTP remains on hold. [CTS owner decisions](cts-candidate-v1.md#decisions-for-the-owners)

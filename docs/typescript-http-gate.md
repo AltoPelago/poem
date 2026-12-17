@@ -28,7 +28,7 @@ A separate loopback probe on the same baseline dropped the HTTP 204 after admitt
 | Lifecycle | Complete terminals and initial requests crossed controlled cuts before, at, and after the deadline. Abort won against a held terminal. A duplicate or conflicting terminal in one body failed representation, and replay against a fresh interaction failed correlation. |
 | Input, integrity scope and limits | Strict UTF-8, required projection and metadata, framed completion, bounded wire/decoded input, connection and queue pressure, exact admission timeout and bounded diagnostics were exercised. The body-only digest comparison demonstrated that separate POEM metadata can change while that digest stays equal. |
 
-[Mutation QA](https://github.com/AltoPelago/aeon-qa/blob/9c6d921270b782313eab553bbad939d41b381036/reviews/2026/REV-2026-0734/report.md) · [Lifecycle QA](https://github.com/AltoPelago/aeon-qa/blob/c6391c4bb0f67aa8411503c21e2d89dbdf4386e0/reviews/2026/REV-2026-0738/report.md) · [Input and limits QA](https://github.com/AltoPelago/aeon-qa/blob/f392f7dc70b4a69c7222f8022d3442859ae5e65f/reviews/2026/REV-2026-0743/report.md)
+[Mutation PR](https://github.com/AltoPelago/poem/pull/4) · [Lifecycle PR](https://github.com/AltoPelago/poem/pull/5) · [Input and limits PR](https://github.com/AltoPelago/poem/pull/6)
 
 ## Rust handoff
 

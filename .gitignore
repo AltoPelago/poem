@@ -1,3 +1,5 @@
 /implementations/typescript/dist/
 /implementations/typescript/node_modules/
 /implementations/rust/target/
+
+/tools/cts-0.1/**/__pycache__/
