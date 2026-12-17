@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>POEM Playground</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>POEM Playground</h1>
+      <p>Run reads, commits and queue handoffs through the local TypeScript reference.</p>
+    </header>
+    <div class="workspace">
+      <section aria-label="Send an interaction">
+        <label for="binding">Transport</label>
+        <select id="binding">
+          <option value="http">HTTP/1.1</option>
+          <option value="websocket">WebSocket</option>
+        </select>
+        <h2>Single-response</h2>
+        <form data-action="read">
+          <label for="key">Read key <span>Try <code>counter</code> or <code>welcome</code></span></label>
+          <div class="row">
+            <input id="key" name="value" value="welcome" maxlength="64" required>
+            <button>Read</button>
+          </div>
+        </form>
+        <form data-action="increment">
+          <button>Increment counter</button>
+        </form>
+        <h2>One-way handoff</h2>
+        <form data-action="send">
+          <label for="message">Message</label>
+          <div class="row">
+            <input id="message" name="value" value="café" maxlength="256" required>
+            <button>Send</button>
+          </div>
+        </form>
+        <button id="queue-toggle" type="button">Pause queue</button>
+        <p class="hint">Pause the queue and send three messages to see how this transport reports saturation.</p>
+      </section>
+      <section aria-labelledby="observations">
+        <h2 id="observations">Observations</h2>
+        <dl>
+          <div><dt>Committed revision</dt><dd id="counter">—</dd></div>
+          <div><dt>Selected queue</dt><dd id="queue">—</dd></div>
+        </dl>
+        <h3>Latest interaction</h3>
+        <p id="status" role="status">Connecting to the playground…</p>
+        <pre id="outcome" tabindex="0" aria-label="Latest interaction result">Send an interaction to see its outcome.</pre>
+        <div class="queue-heading">
+          <h3>Recently processed messages</h3>
+          <button id="refresh" type="button">Refresh</button>
+        </div>
+        <p id="empty-queue">No messages processed yet.</p>
+        <ol id="processed"></ol>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

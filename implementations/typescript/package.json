@@ -5,6 +5,8 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "playground": "npm run build && node ../../examples/playground/server.mjs",
+    "test:playground": "npm run build && node --test ../../examples/playground/server.test.mjs",
     "test": "npm run build && node --test dist/http.test.js dist/one-way.test.js dist/mutation.test.js dist/vectors.test.js dist/header-qualification.test.js dist/websocket.test.js"
   },
   "dependencies": {
