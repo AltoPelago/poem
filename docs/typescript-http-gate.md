@@ -15,7 +15,7 @@ The runtime was Node.js 24.22.2 on macOS arm64, with built-in SQLite 3.53.4 and 
 
 The run passed **78 tests** with zero failures and skips. The separate Node.js 20.0.0 check passed all 58 read tests. It passed 11 of 12 one-way tests. The native HTTP parser accepted the fixture used by `an HTTP parser error after the acknowledgement headers prevents handoff`, so that version reported `handed-off` where the test expected `unknown`. The mutation proof uses Node.js 24 or later.
 
-A separate loopback probe on the same baseline dropped the HTTP 204 after admitting `café`. It observed one sender request with an unknown transport result. A subsequent capacity check returned 503, and releasing the worker delivered `café` once. [Probe source from earlier QA](https://github.com/AltoPelago/aeon-qa/blob/c6391c4bb0f67aa8411503c21e2d89dbdf4386e0/reviews/2026/REV-2026-0733/evidence/packet/evidence/handoff-loss-probe.mjs)
+A separate loopback probe on the same baseline dropped the HTTP 204 after admitting `café`. It observed one sender request with an unknown transport result. A subsequent capacity check returned 503, and releasing the worker delivered `café` once. [One-way handoff PR](https://github.com/AltoPelago/poem/pull/3)
 
 ## Gate results
 
