@@ -1,6 +1,6 @@
 # POEM HTTP interoperability gate
 
-**Passed on 9 December 2026.** TypeScript and Rust reproduced the experimental HTTP/1.1 binding in both directions over trusted IPv4 loopback. The native suites also ran all ten shared HTTP cases against each implementation. [Experimental binding](../README.md#experimental-wire-contract) · [Shared vectors](../vectors/http/README.md)
+**Passed on 9 December 2026.** TypeScript and Rust reproduced the experimental HTTP/1.1 binding in both directions over trusted IPv4 loopback. The native suites also ran all ten shared HTTP cases against each implementation. [Experimental binding](reference-implementation.md#experimental-wire-contract) · [Shared vectors](../vectors/http/README.md)
 
 ## Verified revisions
 

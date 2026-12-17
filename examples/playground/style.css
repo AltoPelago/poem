@@ -1,0 +1,41 @@
+:root {
+    color-scheme: light;
+    font: 16px/1.55 system-ui, sans-serif;
+    color: #192e32;
+    background: #edf2ee;
+}
+* { box-sizing: border-box; }
+main { width: min(69rem, 100%); margin-inline: auto; padding: clamp(1rem, 4vw, 3rem); }
+header { border-bottom: 1px solid #a8bcb1; margin-bottom: 1.5rem; padding-bottom: 1rem; }
+h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.1; letter-spacing: -.045em; margin: 0; }
+header p { color: #3f5858; margin-bottom: 0; }
+.workspace { display: grid; grid-template-columns: 1fr 1.15fr; gap: 1rem; }
+section { min-width: 0; background: #fff; border: 1px solid #bbcdc3; border-radius: .8rem; padding: clamp(1rem, 3vw, 1.7rem); }
+h2 { font-size: 1.2rem; margin-block: 1.4rem .7rem; }
+h2:first-child { margin-top: 0; }
+h3 { font-size: 1rem; margin-bottom: .3rem; }
+label, dt { display: block; font-weight: 650; }
+label span { font-weight: normal; color: #45605b; margin-left: .35rem; }
+button, select, input { font: inherit; border-radius: .4rem; min-height: 2.5rem; }
+select, input { background: #f6f9f7; color: inherit; border: 1px solid #93aea2; padding: .35rem .65rem; }
+select { min-width: 10rem; margin-top: .3rem; }
+button { background: #174e45; color: #fff; border: 1px solid #174e45; padding: .35rem .75rem; cursor: pointer; }
+button:hover:enabled { background: #21685c; }
+button:disabled { opacity: .55; cursor: wait; }
+:focus-visible { outline: 3px solid #b94d18; outline-offset: 2px; }
+.row { display: flex; gap: .4rem; margin-top: .25rem; }
+.row input { flex: 1; min-width: 0; }
+form { margin-block: .4rem .7rem; }
+.queue-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+#refresh { font-size: .85rem; }
+#queue-toggle, #refresh { background: #fff; color: #174e45; }
+#queue-toggle:hover:enabled, #refresh:hover:enabled { background: #e3f0ea; }
+#refresh-error:empty { display: none; }
+.hint, #status, #empty-queue, #refresh-error { color: #45605b; font-size: .93rem; }
+dl { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-block: 0; padding-bottom: .8rem; border-bottom: 1px solid #d4dfd8; }
+dt { font-size: .85rem; }
+dd { margin: 0; font-family: ui-monospace, monospace; }
+#status { margin: 0 0 .4rem; }
+pre { background: #192e32; color: #e7f4ea; padding: .8rem; border-radius: .4rem; min-height: 6rem; max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+li { overflow-wrap: anywhere; }
+@media (max-width: 44rem) { .workspace { grid-template-columns: 1fr; } }

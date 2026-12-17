@@ -15,7 +15,7 @@ Send one canonical UTF-8 Telex document with explicit `aes.complete.v1` and `aeo
 | Admission | Insert before sending an empty `204`. | Insert before attempting to write the text acknowledgement `poem.handoff.v1 <id> accepted`. |
 | Saturation | Empty `503`. The sender's outcome is unknown with an HTTP-status reason. | Text acknowledgement `poem.handoff.v1 <id> full`. The sender reports queue-full rejection if it accepts that acknowledgement before its deadline. |
 
-The bindings run on trusted IPv4 loopback. Canonical metadata and correlation checks establish the scope for a result. Authentication and authenticated integrity remain separate. [HTTP limits](../README.md#shared-transport-limits) · [WebSocket limits](websocket-gate.md#limits)
+The bindings run on trusted IPv4 loopback. Canonical metadata and correlation checks establish the scope for a result. Authentication and authenticated integrity remain separate. [HTTP limits](reference-implementation.md#shared-transport-limits) · [WebSocket limits](websocket-gate.md#limits)
 
 ## HTTP acknowledgements and failures
 
