@@ -1,5 +1,7 @@
 # TS-02 · POEM header qualification
 
+> Historical evidence only. For current addresses and provider versions see the [wire contract](wire-v1.md) and [implementation guide](reference-implementation.md).
+
 **Qualification recorded on 10 December 2026.** The pinned TypeScript source pipeline and both Telex codecs qualified the candidate `aeon:poem` header mapping. The owner confirmation and resulting versioned contract are recorded in the [POEM v1 wire contract](wire-v1.md). ADTP stays on hold.
 
 ## Contract ownership

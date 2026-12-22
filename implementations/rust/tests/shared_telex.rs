@@ -504,7 +504,7 @@ fn duplicate_decoder_fields_cannot_hide_invalid_expectations() {
 // Build the golden messages from the manifest's logical values, without parsing
 // the golden bytes. The Rust AES writer decides their canonical Telex spelling.
 fn reproduce(expected: &ExpectedMessage) -> (Message, String) {
-    const ROOT: &str = r#"$.["aeon:poem"]"#;
+    const ROOT: &str = "$.poem";
     let mut headers = vec![TelexRecord::new(vec![
         ("header".into(), ROOT.into()),
         ("kind".into(), "ObjectNode".into()),

@@ -1,10 +1,10 @@
 # POEM v1 wire contract
 
-This freeze defines the `poem.v1` envelope, the `poem.single.v1` and `poem.oneway.v1` policies, and their Telex bindings over HTTP/1.1 and WebSocket. It uses the TypeScript and Rust implementation baseline at `cf5c4449fb72714baafd79d8d02328cdb42d8f32`. ADTP stays on hold. The official snapshot 0.1 qualifies this binding on trusted IPv4 loopback. Formal specification publication is an owner decision. [Public qualification](public-cts.md)
+The active `poem.v1` envelope and its `poem.single.v1` and `poem.oneway.v1` policies use the canonical AES header mapping for both HTTP/1.1 and WebSocket. Upgrade both peers together. [CTS snapshot 0.1](public-cts.md) covers the historical mapping and remains reproducible from its pinned revisions.
 
 ## Header assignment and representation
 
-The project maintainer confirmed the `aeon:poem` assignment in the POEM project chat on 16 December 2026. The canonical assignment draft is pinned to specifications merge `a2ccd9f60e70ab653f078f9e25c2295d65f7b308`. The initial AEON shorthand `aeon:poem` and the initial structured `aeon:header` member `poem` identify the same header member. Its next Core v1 address is `$.<"aeon">.poem`. The existing AES projection serializes it as `header=$.["aeon:poem"]`. A quoted body key with the same text is application data in the `path` plane and cannot supply POEM metadata. The next Core target confines source clones and pointers to body bindings. [Merged assignment](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/sources/contracts/v1/poem-header-name-v1.aeon) · [Core header candidate](https://github.com/aeonite-org/aeonite-specs/blob/b548e41b490b704332ac87dfc8e2fa47350d7509/sources/aeon/v1/header-address-space-candidate.aeon) · [Header qualification](header-qualification.md)
+Initial AEON shorthand `aeon:poem` and the initial structured `aeon:header` member `poem` identify the same Core address `$.<"aeon">.poem`. This binding selects AES mapping `08397dcbd5a77ab3357906befac4757b9c07496e`. The `header` field selects the namespace, so the wire root is `header=$.poem`. Reject the former `header=$.["aeon:poem"]` root. That address names a literal member under this mapping. Neither `path=$.poem` nor a quoted body key can supply POEM metadata.
 
 Each POEM message is one canonical UTF-8 Telex v1 document with explicit `profile=aes.complete.v1` and `projection=aeon.document.v1`. Validate the complete bounded carrier and the canonical Telex document before interpreting the POEM header. The Telex header records precede the application body records. The common ceilings are 16,384 wire bytes, 8,192 decoded payload bytes, 4,096 bytes per line, 64 records and path depth 16. The binding and the pinned AES providers can apply additional limits. [HTTP limits](reference-implementation.md#shared-transport-limits) · [WebSocket limits](websocket-gate.md#limits)
 
@@ -14,12 +14,12 @@ Use the records below in order. The root contains only `header` and `kind`. Each
 
 | `header` address | Kind | Value and presence |
 | --- | --- | --- |
-| `$.["aeon:poem"]` | `ObjectNode` | Required root. |
-| `$.["aeon:poem"].protocol` | `StringLiteral` | Required. `poem.v1`. |
-| `$.["aeon:poem"].policy` | `StringLiteral` | Required. `poem.single.v1` or `poem.oneway.v1`. |
-| `$.["aeon:poem"].role` | `StringLiteral` | Required. Single-response permits `initiation`, `application-response` and `protocol-error`. One-way permits `initiation`. |
-| `$.["aeon:poem"].interaction` | `StringLiteral` | Lowercase UUIDv4. Required for all single-response messages and for WebSocket one-way. Optional for HTTP one-way. |
-| `$.["aeon:poem"].error` | `StringLiteral` | Present only for `protocol-error`, where it is required. |
+| `$.poem` | `ObjectNode` | Required root. |
+| `$.poem.protocol` | `StringLiteral` | Required. `poem.v1`. |
+| `$.poem.policy` | `StringLiteral` | Required. `poem.single.v1` or `poem.oneway.v1`. |
+| `$.poem.role` | `StringLiteral` | Required. Single-response permits `initiation`, `application-response` and `protocol-error`. One-way permits `initiation`. |
+| `$.poem.interaction` | `StringLiteral` | Lowercase UUIDv4. Required for all single-response messages and for WebSocket one-way. Optional for HTTP one-way. |
+| `$.poem.error` | `StringLiteral` | Present only for `protocol-error`, where it is required. |
 
 The interaction ID matches the entire ASCII pattern `[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`. A protocol error has an empty body and an error ID of 1–64 ASCII characters matching the entire pattern `[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*`. `poem.message.invalid-metadata` identifies the HTTP disclosure case below. Initiators treat valid error IDs as opaque identifiers. Application error values in the body belong to the application contract.
 

@@ -24,7 +24,7 @@ const vectors = {
     committed: await fixture('increment-committed-response.telex'),
 };
 const fixtureId = '574f9552-ccce-4611-a742-5adaed4acb9f';
-const interaction = /^header=\$\.\["aeon:poem"\]\.interaction\nkind=StringLiteral\nvalue=([\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/m;
+const interaction = /^header=\$\.poem\.interaction\nkind=StringLiteral\nvalue=([\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/m;
 const errorId = 'poem.message.invalid-metadata';
 const one = { path: '$.revision', kind: 'NumberLiteral', value: '1' };
 const string = (path, value) => ({ path, kind: 'StringLiteral', value });

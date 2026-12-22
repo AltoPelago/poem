@@ -100,7 +100,7 @@ const rejectedRequests = [
     ['unknown role', extraMetadata.replace('value=initiation', 'value=unknown')],
     ['invalid interaction ID', extraMetadata.replace(fixtureId, 'invalid')],
     ['missing required field', extraMetadata.replace(/header=.*\.interaction\nkind=StringLiteral\nvalue=.*\n\n/u, '')],
-    ['ambiguous interaction ID', extraMetadata.replace('path=$.key', 'header=$.["aeon:poem"].interaction\nkind=StringLiteral\nvalue=2b315105-b55d-4d9a-870d-df96d45c588b\n\npath=$.key')],
+    ['ambiguous interaction ID', extraMetadata.replace('path=$.key', 'header=$.poem.interaction\nkind=StringLiteral\nvalue=2b315105-b55d-4d9a-870d-df96d45c588b\n\npath=$.key')],
     ['missing projection', missingProjection],
     ['body-only stream', 'telex.aes=1\n\npath=$.key\nkind=StringLiteral\nvalue=welcome\n'],
     ['defaulted profile', readFixture.replace('profile=aes.complete.v1\n', '')],

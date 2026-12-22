@@ -15,7 +15,7 @@ use aes_telex::{
 
 pub const MAX_BODY_BYTES: usize = 16_384;
 
-const HEADER: &str = r#"$.["aeon:poem"]"#;
+const HEADER: &str = "$.poem";
 const PROTOCOL: &str = "poem.v1";
 const SINGLE_POLICY: &str = "poem.single.v1";
 const ONE_WAY_POLICY: &str = "poem.oneway.v1";

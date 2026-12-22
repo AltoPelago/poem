@@ -45,6 +45,13 @@ fn ts02_rust_provider_preserves_the_normalized_header_and_body() {
         Err(Rejection::Representation)
     );
 
+    let old_wire = INITIATION.replace("header=$.poem", r#"header=$.["aeon:poem"]"#);
+    assert!(validate_telex(&old_wire, &[]).unwrap().valid);
+    assert_eq!(
+        decode_message(old_wire.as_bytes()),
+        Err(Rejection::Metadata)
+    );
+
     let lookalike = INITIATION.replace("header=", "path=");
     assert!(validate_telex(&lookalike, &[]).unwrap().valid);
     assert_eq!(
@@ -71,9 +78,9 @@ fn ts02_rust_provider_separates_aes_validation_from_poem_admission() {
 
     let (header, body) = INITIATION.split_once("path=$.key").unwrap();
     let duplicate = format!(
-        "{header}header=$.[\"aeon:poem\"].role\nkind=StringLiteral\nvalue=initiation\n\npath=$.key{body}"
+        "{header}header=$.poem.role\nkind=StringLiteral\nvalue=initiation\n\npath=$.key{body}"
     );
-    let late = format!("{INITIATION}\nheader=$.[\"aeon:late\"]\nkind=StringLiteral\nvalue=late\n");
+    let late = format!("{INITIATION}\nheader=$.late\nkind=StringLiteral\nvalue=late\n");
     for malformed in [&duplicate, &late] {
         assert!(!validate_telex(malformed, &[]).unwrap().valid);
         assert_eq!(

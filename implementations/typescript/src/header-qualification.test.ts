@@ -4,14 +4,19 @@ import { test } from 'node:test';
 import {
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE,
     adaptTypeScriptAssignmentEventsToPortableAes, emitEvents, encodeTelex,
-    resolvePaths, validateTelex,
+    resolvePaths, readHeaderCutoverTelex, projectHeaderCutoverSource,
+    CANONICAL_HEADER_MAPPING_REVISION, REVISED_HEADER_MAPPING_REVISION,
 } from '@altopelago/aeon-aes';
 import { Lexer } from '@altopelago/aeon-lexer';
 import { parse } from '@altopelago/aeon-parser';
 
 import { InvalidInitiationMetadata, InvalidMessage, decodeMessage } from './poem.js';
 
-const root = '$.["aeon:poem"]';
+const root = '$.poem';
+const pins = {
+    inputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+    routeMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+};
 const id = '574f9552-ccce-4611-a742-5adaed4acb9f';
 const fields = `{ protocol = "poem.v1", policy = "poem.single.v1", role = "initiation", interaction = "${id}" }`;
 const shorthand = 'aeon:poem = ' + fields;
@@ -34,17 +39,17 @@ function emitSource(source: string) {
 }
 
 function project(source: string, includeHeaders: boolean) {
-    const emitted = emitSource(source);
-    assert.deepEqual(emitted.errors, []);
-    const { events, report } = adaptTypeScriptAssignmentEventsToPortableAes(emitted.events, { includeHeaders });
-    assert.equal(report.profile, COMPLETE_AES_PROFILE);
-    assert.equal(report.projection, includeHeaders ? AEON_DOCUMENT_PROJECTION : null);
-    const records = events.map(event => ({ ...event }));
+    const events = includeHeaders
+        ? projectHeaderCutoverSource(source, {
+            coreRevision: REVISED_HEADER_MAPPING_REVISION,
+            outputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+        }).records
+        : adaptTypeScriptAssignmentEventsToPortableAes(emitSource(source).events).events;
     const context = includeHeaders
         ? { profile: COMPLETE_AES_PROFILE, projection: AEON_DOCUMENT_PROJECTION }
         : { profile: COMPLETE_AES_PROFILE };
-    const telex = encodeTelex(records, context);
-    assert.equal(validateTelex(telex).valid, true);
+    const telex = encodeTelex(events.map(event => ({ ...event })), context);
+    readHeaderCutoverTelex(telex, pins);
     return { events, telex };
 }
 
@@ -67,14 +72,14 @@ test('TS-02 projection and source plane determine which fields can be POEM metad
     assert.throws(() => decodeMessage(Buffer.from(bodyOnly.telex)), { reason: 'representation' });
 
     const lookalike = project(quotedBody + '\n' + body, true);
-    assert.ok(lookalike.events.some(event => event.path === root));
+    assert.ok(lookalike.events.some(event => event.path === '$.["aeon:poem"]'));
     assert.ok(lookalike.events.every(event => event.header === undefined));
     assert.throws(() => decodeMessage(Buffer.from(lookalike.telex)), { reason: 'metadata' });
 
     const both = project(shorthand + '\n"aeon:poem" = "application value"', true);
-    assert.deepEqual(both.events.filter(event => event.header === root || event.path === root), [
+    assert.deepEqual(both.events.filter(event => event.header === root || event.path === '$.["aeon:poem"]'), [
         { header: root, kind: 'ObjectNode' },
-        { path: root, kind: 'StringLiteral', value: 'application value' },
+        { path: '$.["aeon:poem"]', kind: 'StringLiteral', value: 'application value' },
     ]);
 });
 
@@ -88,13 +93,17 @@ test('TS-02 source parsing and resolution reject late structured and duplicate n
 });
 
 test('TS-02 AES validation and POEM admission apply different header rules', () => {
+    const historical = fixture('read-request').replaceAll('header=$.poem', 'header=$.["aeon:poem"]');
+    assert.doesNotThrow(() => readHeaderCutoverTelex(historical, pins));
+    assert.throws(() => decodeMessage(Buffer.from(historical)), { reason: 'metadata' });
+
     const extra = fixture('read-extra-metadata');
-    assert.equal(validateTelex(extra).valid, true);
+    assert.doesNotThrow(() => readHeaderCutoverTelex(extra, pins));
     assert.throws(() => decodeMessage(Buffer.from(extra)),
         (error: unknown) => error instanceof InvalidInitiationMetadata && error.interactionId === id);
 
     const missingProjection = fixture('read-missing-projection');
-    assert.equal(validateTelex(missingProjection).valid, false);
+    assert.throws(() => readHeaderCutoverTelex(missingProjection, pins));
     assert.throws(() => decodeMessage(Buffer.from(missingProjection)),
         (error: unknown) => error instanceof InvalidMessage && error.reason === 'representation');
 });

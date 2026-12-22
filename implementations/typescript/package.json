@@ -10,12 +10,12 @@
     "test": "npm run build && node --test dist/http.test.js dist/one-way.test.js dist/mutation.test.js dist/vectors.test.js dist/header-qualification.test.js dist/websocket.test.js"
   },
   "dependencies": {
-    "@altopelago/aeon-aes": "0.18.2",
+    "@altopelago/aeon-aes": "0.20.0",
     "ws": "8.23.1"
   },
   "devDependencies": {
-    "@altopelago/aeon-lexer": "0.18.2",
-    "@altopelago/aeon-parser": "0.18.2",
+    "@altopelago/aeon-lexer": "0.20.0",
+    "@altopelago/aeon-parser": "0.20.0",
     "@types/node": "24.12.2",
     "@types/ws": "8.18.2",
     "typescript": "7.0.2"

@@ -3,7 +3,7 @@
 > Historical revision labels record the original evidence. POEM source links use the
 > corresponding commits in the current repository. [History and CTS receipts](public-cts.md)
 
-This page records the original import rehearsal. The [canonical draft](https://github.com/aeonite-org/aeonite-specs/blob/7949e346e83a3ba7d378664ef2444c69ef12b3ae/sources/poem/v1/poem-wire-v1.aeon) and [stable CTS](public-cts.md) have since been adopted.
+This page records the original import rehearsal. The local draft now includes the [breaking header change](wire-v1.md) and differs from that historical input. The [canonical draft](https://github.com/aeonite-org/aeonite-specs/blob/7949e346e83a3ba7d378664ef2444c69ef12b3ae/sources/poem/v1/poem-wire-v1.aeon) and [stable CTS](public-cts.md) have since been adopted.
 
 The import candidate is a single AEON specification source with an AND v2 body. Its document ID is `poem-wire-v1`, its lifecycle is `draft`, and its publication flag is `false`. The source includes POEM's full MIT license and copyright notice. The specification owner decides whether to adopt the draft and when to publish it. [AEON source](../specification/poem/v1/poem-wire-v1.aeon) · [MIT license](../LICENSE) · [Specification authority](https://github.com/aeonite-org/aeonite-specs/blob/a2ccd9f60e70ab653f078f9e25c2295d65f7b308/AUTHORITY.md)
 

@@ -10,7 +10,7 @@ import { listenOneWayServer, listenReadServer, MEDIA_TYPE, sendOneWay } from './
 const fixture = readVector('one-way-request.telex');
 const singleRequest = readVector('read-request.telex');
 const protocolError = readVector('read-invalid-metadata-error.telex');
-const idRecord = 'header=$.["aeon:poem"].interaction\nkind=StringLiteral\nvalue=574f9552-ccce-4611-a742-5adaed4acb9f\n\n';
+const idRecord = 'header=$.poem.interaction\nkind=StringLiteral\nvalue=574f9552-ccce-4611-a742-5adaed4acb9f\n\n';
 const withId = fixture.replace('path=$.message', idRecord + 'path=$.message');
 
 test('HTTP 204 acknowledges admission while the worker is paused', { timeout: 5000 }, async t => {
@@ -186,7 +186,7 @@ test('one-way admission failures return only HTTP rejection', async t => {
         fixture.replace('value=initiation', 'value=application-response'),
         fixture.replace('path=$.message', 'path=$.unknown'),
         withId.replace('574f9552-ccce-4611-a742-5adaed4acb9f', 'invalid'),
-        fixture.replace('path=$.message', 'header=$.["aeon:poem"].extra\nkind=StringLiteral\nvalue=unexpected\n\npath=$.message'),
+        fixture.replace('path=$.message', 'header=$.poem.extra\nkind=StringLiteral\nvalue=unexpected\n\npath=$.message'),
     ];
     for (const body of invalidInputs) {
         const response = await post(port, body);
@@ -203,7 +203,7 @@ test('one-way initiations on a read listener cannot solicit a POEM error', async
     const seen: string[] = [];
     const server = await listenReadServer(key => { seen.push(key); }, { discloseProtocolErrors: true });
     const port = serverPort(t, server);
-    for (const body of [withId, withId.replace('path=$.message', 'header=$.["aeon:poem"].extra\nkind=StringLiteral\nvalue=unexpected\n\npath=$.message')]) {
+    for (const body of [withId, withId.replace('path=$.message', 'header=$.poem.extra\nkind=StringLiteral\nvalue=unexpected\n\npath=$.message')]) {
         const response = await post(port, body);
         assert.equal(response.status, 400);
         assert.equal(await response.text(), '');

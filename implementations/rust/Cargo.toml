@@ -6,7 +6,7 @@ rust-version = "1.93.1"
 publish = false
 
 [dependencies]
-aes-telex = { package = "altopelago-aes-telex", version = "=0.4.1" }
+aes-telex = { package = "altopelago-aes-telex", version = "=0.5.0" }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", default-features = false, features = ["client", "server", "http1"] }
