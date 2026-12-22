@@ -3,7 +3,7 @@ id:string = "poem-wire-v1"
 title:string = "POEM v1 Wire Contract"
 description:string = "POEM v1 interaction policies and their Telex bindings over HTTP/1.1 and WebSocket."
 created:date = 2026-12-16
-modified:date = 2026-12-16
+modified:date = 2026-12-22
 family:string = "poem"
 group:string = "Interaction Protocols"
 standing:string = "official"
@@ -55,8 +55,15 @@ body:prose = >`
   body bindings.
 
   ~~~$ text
-  $.["aeon:poem"]
+  $.poem
   ~~~$
+
+  Both HTTP and WebSocket bindings select the canonical AES header mapping
+  [$ 08397dcbd5a77ab3357906befac4757b9c07496e] by contract. The header
+  field already selects the namespace. A literal header member named
+  [$ aeon:poem] cannot supply the assigned member [$ poem]. Implementations
+  must reject the former POEM root and must not infer a mapping from bytes.
+  This change breaks wire compatibility with POEM CTS snapshot 0.1.
 
   The common qualification ceilings are 16,384 encoded bytes, 8,192 decoded
   payload bytes, 4,096 bytes per line, 64 records and path depth 16. Carrier and
@@ -269,8 +276,11 @@ body:prose = >`
 
   The v1 identifiers, ordered header fields, canonical representation,
   role and correlation rules and both binding acknowledgements define the
-  v1 compatibility boundary. An incompatible change requires a new
-  affected protocol, policy or binding version. The HTTP media type
+  v1 compatibility boundary. The coordinated switch to [$ $.poem] is a
+  one-time breaking exception within v1. Both peers must upgrade together
+  using the pinned mapping above. The v1 identifiers stay unchanged and
+  there is no fallback to snapshot 0.1. Any other incompatible change
+  requires a new affected protocol, policy or binding version. The HTTP media type
   retains its literal [$ -experiment] suffix.
 
   ## POEM source license [# poem-source-license]

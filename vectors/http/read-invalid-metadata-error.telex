@@ -2,25 +2,25 @@ telex.aes=1
 profile=aes.complete.v1
 projection=aeon.document.v1
 
-header=$.["aeon:poem"]
+header=$.poem
 kind=ObjectNode
 
-header=$.["aeon:poem"].protocol
+header=$.poem.protocol
 kind=StringLiteral
 value=poem.v1
 
-header=$.["aeon:poem"].policy
+header=$.poem.policy
 kind=StringLiteral
 value=poem.single.v1
 
-header=$.["aeon:poem"].role
+header=$.poem.role
 kind=StringLiteral
 value=protocol-error
 
-header=$.["aeon:poem"].interaction
+header=$.poem.interaction
 kind=StringLiteral
 value=574f9552-ccce-4611-a742-5adaed4acb9f
 
-header=$.["aeon:poem"].error
+header=$.poem.error
 kind=StringLiteral
 value=poem.message.invalid-metadata

@@ -7,11 +7,11 @@ const vectors = new URL('../vectors/', import.meta.url);
 const packages = [
     {
         name: 'http/manifest.json', directory: new URL('http/', vectors), bytes: 8637,
-        sha256: 'f4d97933ef7c9dde41c92be6dc52147a00b0b387639840ebed0061ea26e17345',
+        sha256: '3a55af2de1da1de09dd427d7de13ec7ba0aeb562d123c5c6266c5928ff0c4dd1',
     },
     {
         name: 'websocket/manifest.json', directory: vectors, bytes: 1536,
-        sha256: '18ae10c301e208a4305f66ddd98c9f5e3f261a6c3550342d3f4a3bf7a3be06a8',
+        sha256: '04ce78c8922123fac44cde3c1e24b48dba25cc5d372d292c866caf9c2daecd1e',
     },
 ];
 

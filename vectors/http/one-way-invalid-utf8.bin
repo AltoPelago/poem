@@ -2,18 +2,18 @@ telex.aes=1
 profile=aes.complete.v1
 projection=aeon.document.v1
 
-header=$.["aeon:poem"]
+header=$.poem
 kind=ObjectNode
 
-header=$.["aeon:poem"].protocol
+header=$.poem.protocol
 kind=StringLiteral
 value=poem.v1
 
-header=$.["aeon:poem"].policy
+header=$.poem.policy
 kind=StringLiteral
 value=poem.oneway.v1
 
-header=$.["aeon:poem"].role
+header=$.poem.role
 kind=StringLiteral
 value=initiation
 

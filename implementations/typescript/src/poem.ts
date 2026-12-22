@@ -2,13 +2,13 @@ import {
     AEON_DOCUMENT_PROJECTION,
     COMPLETE_AES_PROFILE,
     encodeTelex,
-    parseTelex,
-    validateTelex,
+    CANONICAL_HEADER_MAPPING_REVISION,
+    readHeaderCutoverTelex,
     type ParsedTelex,
     type TelexRecord,
 } from '@altopelago/aeon-aes';
 
-const HEADER = '$.["aeon:poem"]';
+const HEADER = '$.poem';
 const PROTOCOL = 'poem.v1';
 export const SINGLE_POLICY = 'poem.single.v1';
 export const ONE_WAY_POLICY = 'poem.oneway.v1';
@@ -91,11 +91,15 @@ export function decodeMessage(bytes: Uint8Array, expectedPolicy?: Policy): Decod
     let parsed: ParsedTelex;
     try {
         const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-        parsed = parseTelex(text, { limits });
+        // Both transports bind this POEM revision to the same AES mapping.
+        parsed = readHeaderCutoverTelex(text, {
+            inputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+            routeMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+            requireDocumentProjection: true,
+        }, { limits }).stream;
         // The pinned reader can mark numeric escapes of printable scalars canonical.
         if (!parsed.canonical || parsed.profile !== COMPLETE_AES_PROFILE || !parsed.profileExplicit
             || parsed.projection !== AEON_DOCUMENT_PROJECTION || !parsed.projectionExplicit
-            || !validateTelex(parsed, { limits }).valid
             || encodeTelex(parsed.records, wireOptions) !== text) {
             throw new InvalidMessage('representation');
         }

@@ -3,7 +3,7 @@
 > Historical revision labels record the original evidence. POEM source links use the
 > corresponding commits in the current repository. [History and CTS receipts](public-cts.md)
 
-The suite qualifies the frozen POEM v1 Telex binding over HTTP/1.1 and WebSocket on trusted IPv4 loopback. Its wire-contract baseline is merge [`fee7d72`](https://github.com/AltoPelago/poem/commit/bf4287648506c850ffb233c78823911659630bbb). The TypeScript and Rust peers exercise both mixed-language directions and both same-language controls. Publication and immutable CTS adoption remain separate decisions. ADTP stays on hold. [Wire contract](wire-v1.md)
+The suite exercises the current `header=$.poem` binding over HTTP/1.1 and WebSocket on trusted IPv4 loopback. For the historical binding use the [snapshot 0.1 guide](public-cts.md). The TypeScript and Rust peers exercise both mixed-language directions and both same-language controls. Publication and immutable CTS adoption remain separate decisions. ADTP stays on hold. [Wire contract](wire-v1.md)
 
 ## Portable fixture package
 

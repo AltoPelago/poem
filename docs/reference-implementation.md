@@ -2,6 +2,8 @@
 
 The TypeScript and Rust references implement the [POEM v1 wire contract](wire-v1.md) on IPv4 loopback. See the [HTTP gate](http-gate.md) and [WebSocket gate](websocket-gate.md) for the interoperability results and binding limits.
 
+The TypeScript implementation uses `@altopelago/aeon-aes` 0.20.0 with the canonical header mapping selected explicitly. Both references require the [current POEM header](wire-v1.md#header-assignment-and-representation).
+
 ## Run the TypeScript proof
 
 From the repository root, install the locked dependencies, build and run the tests.
@@ -35,7 +37,7 @@ From the repository root, run the Rust checks with Rust 1.93.1 or later.
 cargo test --locked --manifest-path implementations/rust/Cargo.toml
 ```
 
-The [Rust lockfile](../implementations/rust/Cargo.lock) pins the registry graph. The [manifest](../implementations/rust/Cargo.toml) pins `altopelago-aes-telex` 0.4.1, Hyper 1.13.1 with its HTTP/1 client and server features, Tokio 1.54.1, `hyper-util` 0.1.21, and `http-body-util` 0.1.5.
+The [Rust lockfile](../implementations/rust/Cargo.lock) pins the registry graph. The [manifest](../implementations/rust/Cargo.toml) pins `altopelago-aes-telex` 0.5.0, Hyper 1.13.1 with its HTTP/1 client and server features, Tokio 1.54.1, `hyper-util` 0.1.21, and `http-body-util` 0.1.5.
 
 The Rust tests read the [shared vector manifest](../vectors/http/manifest.json) directly. They verify all twelve file digests, independently write the six accepted messages byte for byte, and match the rejection reason and optional initiation ID for all six negative fixtures. They also run all ten manifest cases over real HTTP and compare exact responses, lookup calls, queued deliveries, and revisions after reopening SQLite.
 

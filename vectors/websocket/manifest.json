@@ -2,28 +2,28 @@
   "version": 1,
   "files": {
     "http/increment-committed-response.telex": {
-      "bytes": 508,
-      "sha256": "ea90efa4b15172385b6227e5465ca8c959aad8b472cc2034f890dfdf15316887"
+      "bytes": 463,
+      "sha256": "13c18f18f806ad273bbb4db3ab5a4d2c49e82b70251567b721558872ff8fcb55"
     },
     "http/increment-request.telex": {
-      "bytes": 457,
-      "sha256": "2b84e3ec4176a36ce2dbdb12c91afc101319191b66339c0c67588e6dd6301001"
+      "bytes": 412,
+      "sha256": "07acad7d6c8de06363af0fb5bcea7ddb4bc3084b864a129e6d4f6a5aed1370e2"
     },
     "http/one-way-request.telex": {
-      "bytes": 353,
-      "sha256": "5a9065039b385a4e5fa9ecab331f8613558b07f08a00a5718bc51b9d7f12f507"
+      "bytes": 317,
+      "sha256": "495fe2ca4e69cb702b597e58b673f7c9aa6c15dc7917dccccefcadf72a2371d0"
     },
     "http/read-invalid-metadata-error.telex": {
-      "bytes": 493,
-      "sha256": "02b9e45be91ca72c59e459449b8be8e185eba8c67d4dea4c063082a380a5d68e"
+      "bytes": 439,
+      "sha256": "a72c03bed9709f082ad747ebeec6ce8ac76cc7df5018ad83f4af9417fb486c98"
     },
     "http/read-request.telex": {
-      "bytes": 449,
-      "sha256": "153104dc2829b8fd9f8db08d6b7cbda68ceeeee87b18acff684cc1180d0d53a2"
+      "bytes": 404,
+      "sha256": "96001d78061ea3e1414aac17bc68368da476ec50d44d500ab78c68a80caa31d2"
     },
     "http/read-response.telex": {
-      "bytes": 459,
-      "sha256": "d004a34c86fa06ae7a9638831468438f68de9144b65a960782b5fee124eec944"
+      "bytes": 414,
+      "sha256": "5ff8990058d5bd3078bdb78a5ac2b22bdfe2da741b47cd54d3df26be292777ba"
     },
     "websocket/handoff-accepted.txt": {
       "bytes": 61,
@@ -38,8 +38,8 @@
       "sha256": "b9aafa7049d00abf0a08f2c03b69b55fc535323f0bee30c8a89f57c35fe0c084"
     },
     "websocket/one-way-request.telex": {
-      "bytes": 451,
-      "sha256": "1cac2ca7893e190840e071635debf2e6a1f8aaa395bca5e31c5ef129f0191dad"
+      "bytes": 406,
+      "sha256": "97013cfe0d1d8447413250aee50e0ec33f0e45719eadd43d6f9274c1372b5d83"
     }
   }
 }
