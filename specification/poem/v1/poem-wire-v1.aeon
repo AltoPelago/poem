@@ -276,8 +276,11 @@ body:prose = >`
 
   The v1 identifiers, ordered header fields, canonical representation,
   role and correlation rules and both binding acknowledgements define the
-  v1 compatibility boundary. An incompatible change requires a new
-  affected protocol, policy or binding version. The HTTP media type
+  v1 compatibility boundary. The coordinated switch to [$ $.poem] is a
+  one-time breaking exception within v1. Both peers must upgrade together
+  using the pinned mapping above. The v1 identifiers stay unchanged and
+  there is no fallback to snapshot 0.1. Any other incompatible change
+  requires a new affected protocol, policy or binding version. The HTTP media type
   retains its literal [$ -experiment] suffix.
 
   ## POEM source license [# poem-source-license]
