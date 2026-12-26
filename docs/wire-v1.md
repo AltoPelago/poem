@@ -4,9 +4,13 @@ The active `poem.v1` envelope and its `poem.single.v1` and `poem.oneway.v1` poli
 
 ## Header assignment and representation
 
-Initial AEON shorthand `aeon:poem` and the initial structured `aeon:header` member `poem` identify the same Core address `$.<"aeon">.poem`. This binding selects AES mapping `08397dcbd5a77ab3357906befac4757b9c07496e`. The `header` field selects the namespace, so the wire root is `header=$.poem`. Reject the former `header=$.["aeon:poem"]` root. That address names a literal member under this mapping. Neither `path=$.poem` nor a quoted body key can supply POEM metadata.
+Revised AEON shorthand `:poem = { … }` and the member `poem` inside `:aeon = { … }` identify the same Core address `$.<"aeon">.poem`. This binding selects AES mapping `08397dcbd5a77ab3357906befac4757b9c07496e`. The `header` field selects the namespace, so the wire root is `header=$.poem`. Reject the former `header=$.["aeon:poem"]` root. That address names a literal member under this mapping. Neither `path=$.poem` nor a quoted body key can supply POEM metadata.
 
-Each POEM message is one canonical UTF-8 Telex v1 document with explicit `profile=aes.complete.v1` and `projection=aeon.document.v1`. Validate the complete bounded carrier and the canonical Telex document before interpreting the POEM header. The Telex header records precede the application body records. The common ceilings are 16,384 wire bytes, 8,192 decoded payload bytes, 4,096 bytes per line, 64 records and path depth 16. The binding and the pinned AES providers can apply additional limits. [HTTP limits](reference-implementation.md#shared-transport-limits) · [WebSocket limits](websocket-gate.md#limits)
+Each binding 1 message is one canonical UTF-8 Telex v1 document with explicit `profile=aes.complete.v1` and `projection=aeon.document.v1`. Validate the complete bounded carrier and the canonical Telex document before interpreting the POEM header. The Telex header records precede the application body records. The common ceilings are 16,384 wire bytes, 8,192 decoded payload bytes, 4,096 bytes per line, 64 records and path depth 16. The binding and the pinned AES providers can apply additional limits. [HTTP limits](reference-implementation.md#shared-transport-limits) · [WebSocket limits](websocket-gate.md#limits)
+
+## Binding 2 candidate
+
+The [binding 2 message APIs](../implementations/binding2/README.md) select `application/vnd.aeon.poem-experiment.v2+telex` for HTTP and `poem.telex.v2` for WebSocket. Validate Telex 2 with indexed node heads, the same explicit declarations and the same limits. Reject a mismatch before dispatch or settlement. The ordered envelope below applies to both versions. Prose is eligible at `path=$.article` for the article application. The reference FIFO still requires an ordinary string at `path=$.message`. The transport examples below describe binding 1.
 
 ## Ordered header
 

@@ -117,14 +117,25 @@ fn decode_for_policy(bytes: &[u8], expected: Option<Policy>) -> Result<Message, 
     if canonical != text {
         return Err(Rejection::Representation);
     }
-    let (headers, body): (Vec<_>, Vec<_>) = parsed
-        .records
+    decode_envelope_for_policy(parsed.records, expected)
+}
+
+/// Check POEM metadata only. Call after validating the complete canonical carrier.
+pub fn decode_envelope(records: Vec<TelexRecord>) -> Result<Message, Rejection> {
+    decode_envelope_for_policy(records, None)
+}
+
+fn decode_envelope_for_policy(
+    records: Vec<TelexRecord>,
+    expected: Option<Policy>,
+) -> Result<Message, Rejection> {
+    let (headers, body): (Vec<_>, Vec<_>) = records
         .into_iter()
         .partition(|record| record.contains("header"));
     decode_metadata(&headers, body, expected)
 }
 
-fn wire_limits() -> TelexLimits {
+pub fn wire_limits() -> TelexLimits {
     TelexLimits {
         max_input_bytes: MAX_BODY_BYTES,
         max_decoded_payload_bytes: 8_192,
@@ -135,7 +146,7 @@ fn wire_limits() -> TelexLimits {
     }
 }
 
-fn encode_message(message: Message) -> Result<String, Rejection> {
+pub fn envelope_records(message: Message) -> Result<Vec<TelexRecord>, Rejection> {
     let (policy, role, id, error, body) = match message {
         Message::SingleInitiation {
             interaction_id,
@@ -203,6 +214,12 @@ fn encode_message(message: Message) -> Result<String, Rejection> {
         return Err(Rejection::Representation);
     }
     records.extend(body);
+    Ok(records)
+}
+
+pub fn encode_message(message: Message) -> Result<String, Rejection> {
+    let records = envelope_records(message)?;
+    let limits = wire_limits();
     let text = encode_telex_with_projection_and_limits(
         &records,
         Some(COMPLETE_AES_PROFILE),

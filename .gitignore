@@ -3,3 +3,4 @@
 /implementations/rust/target/
 
 /tools/cts-0.1/**/__pycache__/
+/implementations/binding2/target/
