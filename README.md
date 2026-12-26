@@ -9,6 +9,10 @@ The active [wire contract](docs/wire-v1.md) requires `header=$.poem` on both
 transports. Upgrade both peers together. The released CTS 0.1 binding uses
 the historical address and is incompatible with these peers.
 
+The opt-in [binding 2 candidate](implementations/binding2/README.md) adds
+Telex 2 message readers and writers for the revised AEON header and prose.
+The existing network examples continue to use binding 1.
+
 ## Try it locally
 
 Clone this repository, then run these commands from its root with Node.js 24

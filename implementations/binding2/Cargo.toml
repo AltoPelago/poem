@@ -1,0 +1,17 @@
+[package]
+name = "poem-binding2"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93.1"
+publish = false
+
+[dependencies]
+poem = { package = "poem-http-experiment", path = "../rust" }
+aes-telex = { package = "altopelago-aes-telex", version = "=0.5.0" }
+
+[dev-dependencies]
+aeon-core = { package = "altopelago-aeon-core", version = "=0.21.0" }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unsafe_code = "forbid"

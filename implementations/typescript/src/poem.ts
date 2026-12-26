@@ -16,13 +16,13 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const ERROR_ID = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/u;
 
 export const MAX_BODY_BYTES = 16_384;
-const limits = {
+export const limits = Object.freeze({
     maxInputBytes: MAX_BODY_BYTES,
     maxDecodedPayloadBytes: 8_192,
     maxLineBytes: 4_096,
     maxEvents: 64,
     maxPathDepth: 16,
-};
+});
 const wireOptions = {
     profile: COMPLETE_AES_PROFILE,
     projection: AEON_DOCUMENT_PROJECTION,
@@ -42,8 +42,8 @@ type OneWayInitiation = {
     readonly interactionId?: string;
     readonly body: readonly BodyRecord[];
 };
-type EncodableMessage = (SingleMessage & { readonly policy?: typeof SINGLE_POLICY }) | OneWayInitiation;
-type DecodedMessage = (SingleMessage & { readonly policy: typeof SINGLE_POLICY }) | OneWayInitiation;
+export type EncodableMessage = (SingleMessage & { readonly policy?: typeof SINGLE_POLICY }) | OneWayInitiation;
+export type DecodedMessage = (SingleMessage & { readonly policy: typeof SINGLE_POLICY }) | OneWayInitiation;
 type Policy = DecodedMessage['policy'];
 
 export type Rejection = 'representation' | 'metadata' | 'protocol' | 'policy' | 'role' | 'correlation';
@@ -60,7 +60,17 @@ export class InvalidInitiationMetadata extends InvalidMessage {
     }
 }
 
-export function encodeMessage(message: EncodableMessage): string {
+export function checkValueLengths(records: readonly TelexRecord[]): void {
+    for (const record of records) {
+        // UTF-8 and Telex escaping cannot make a value shorter than its UTF-16 length.
+        // Bound the input before the codec counts code points or allocates encoded bytes.
+        if (record.value !== undefined && record.value.length > limits.maxLineBytes - 'value='.length) {
+            throw new RangeError('POEM value exceeds the maximum Telex line length');
+        }
+    }
+}
+
+export function envelopeRecords(message: EncodableMessage): TelexRecord[] {
     const records: TelexRecord[] = [
         { header: HEADER, kind: 'ObjectNode' },
         { header: HEADER + '.protocol', kind: 'StringLiteral', value: PROTOCOL },
@@ -75,14 +85,12 @@ export function encodeMessage(message: EncodableMessage): string {
     } else {
         records.push(...message.body);
     }
-    for (const record of records) {
-        // UTF-8 and Telex escaping cannot make a value shorter than its UTF-16 length.
-        // Bound the input before the codec counts code points or allocates encoded bytes.
-        if (record.value !== undefined && record.value.length > limits.maxLineBytes - 'value='.length) {
-            throw new RangeError('POEM value exceeds the maximum Telex line length');
-        }
-    }
-    const text = encodeTelex(records, wireOptions);
+    checkValueLengths(records);
+    return records;
+}
+
+export function encodeMessage(message: EncodableMessage): string {
+    const text = encodeTelex(envelopeRecords(message), wireOptions);
     decodeMessage(Buffer.from(text));
     return text;
 }
@@ -107,7 +115,12 @@ export function decodeMessage(bytes: Uint8Array, expectedPolicy?: Policy): Decod
         throw new InvalidMessage('representation');
     }
 
-    const headers = parsed.records.filter(record => record.header !== undefined);
+    return decodeEnvelope(parsed.records, expectedPolicy);
+}
+
+/** Metadata check only. Call after validating the complete canonical carrier. */
+export function decodeEnvelope(records: readonly TelexRecord[], expectedPolicy?: Policy): DecodedMessage {
+    const headers = records.filter(record => record.header !== undefined);
     const [root, protocol, policy, roleField, interaction, error] = headers;
     if (root?.header !== HEADER || root.kind !== 'ObjectNode' || Object.keys(root).length !== 2) {
         throw new InvalidMessage('metadata');
@@ -124,7 +137,7 @@ export function decodeMessage(bytes: Uint8Array, expectedPolicy?: Policy): Decod
     if (role !== 'initiation' && role !== 'application-response' && role !== 'protocol-error') {
         throw new InvalidMessage('role');
     }
-    const body = parsed.records.filter((record): record is BodyRecord => record.path !== undefined);
+    const body = records.filter((record): record is BodyRecord => record.path !== undefined);
     if (selectedPolicy === ONE_WAY_POLICY) {
         if (role !== 'initiation') {
             throw new InvalidMessage('role');
