@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Binding, MEDIA_TYPE_V2, Rejected } from '../typescript/dist/binding.js';
+import { Binding, MEDIA_TYPE_V2, WEBSOCKET_SUBPROTOCOL_V2, Rejected } from '../typescript/dist/binding.js';
 import { aes, project } from './provider.mjs';
 
 const { protocol, case_id, capability, lane, operation, fixture } = JSON.parse(readFileSync(0, 'utf8'));
@@ -13,7 +13,7 @@ try {
         const delivery = route.receive(Buffer.from(bytes_hex, 'hex'), application);
         reply.result = { deliveries: [delivery] };
     } else if (operation === 'encode') {
-        const route = Binding.select(transport, binding, MEDIA_TYPE_V2, aes);
+        const route = Binding.select(transport, binding, transport === 'websocket' ? WEBSOCKET_SUBPROTOCOL_V2 : MEDIA_TYPE_V2, aes);
         const encoded = route.encodeDocument(project(source), application);
         reply.result = { bytes_hex: Buffer.from(encoded).toString('hex') };
     } else {

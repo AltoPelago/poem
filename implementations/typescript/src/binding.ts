@@ -2,7 +2,7 @@
 import { AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, type TelexRecord } from '@altopelago/aeon-aes';
 import {
     decodeMessage, decodeEnvelope, encodeMessage, envelopeRecords, InvalidMessage,
-    limits, ONE_WAY_POLICY, type BodyRecord, type DecodedMessage, type EncodableMessage,
+    checkValueLengths, limits, ONE_WAY_POLICY, type BodyRecord, type DecodedMessage, type EncodableMessage,
 } from './poem.js';
 import { MEDIA_TYPE } from './http.js';
 import { WEBSOCKET_SUBPROTOCOL } from './websocket.js';
@@ -75,6 +75,10 @@ export class Binding {
     }
 
     encode(message: EncodableMessage): Uint8Array {
+        const headerCount = message.interactionId === undefined ? 4 : 5;
+        if (message.role !== 'protocol-error' && message.body.length > limits.maxEvents - headerCount) {
+            throw new Rejected('carrier');
+        }
         if (message.role !== 'protocol-error' && message.body.some(record => record.header !== undefined)) {
             throw new Rejected('envelope');
         }
@@ -91,8 +95,10 @@ export class Binding {
     /** Preserve the ordered document, including omitted descriptors. No AEON round trip. */
     encodeDocument(events: readonly TelexRecord[], check?: Application): Uint8Array {
         if (!this.codec) throw new Rejected('binding');
+        if (events.length > limits.maxEvents) throw new Rejected('carrier');
         let bytes: Uint8Array;
         try {
+            checkValueLengths(events);
             bytes = this.codec.encodeTelex2({ context, events }, options);
         } catch (cause) {
             throw new Rejected('carrier', cause);

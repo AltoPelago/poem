@@ -1,9 +1,42 @@
 //! Protocol v2 adapter for the POEM HTTP and WebSocket binding fixtures.
 use aeon_core::{SourcePlane, header_prose::inspect};
-use aes_telex::TelexRecord;
-use poem_binding2::{Application, Binding, MEDIA_TYPE_V2, Rejected, Transport};
+use aes_telex::{ClarifierKind, DatatypeDescriptor, GenericArgument, TelexRecord};
+use poem_binding2::{
+    Application, Binding, MEDIA_TYPE_V2, Rejected, Transport, WEBSOCKET_SUBPROTOCOL_V2,
+};
 use serde_json::{Value, json};
 use std::fmt::Write;
+
+fn generic_argument_json(argument: &GenericArgument) -> Value {
+    match argument {
+        GenericArgument::Datatype(datatype) => datatype_descriptor_json(datatype),
+        GenericArgument::NumberLiteral(value) => {
+            json!({"kind": "NumberLiteral", "value": value})
+        }
+    }
+}
+
+fn datatype_descriptor_json(datatype: &DatatypeDescriptor) -> Value {
+    json!({
+        "datatype": datatype.datatype,
+        "generics": datatype.generics.iter().map(generic_argument_json).collect::<Vec<_>>(),
+        "clarifiers": datatype.clarifiers.iter().map(|clarifier| json!({
+            "kind": match clarifier.kind {
+                ClarifierKind::StringLiteral => "StringLiteral",
+                ClarifierKind::NumberLiteral => "NumberLiteral",
+            },
+            "value": clarifier.value,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn descriptor(row: &mut Value, descriptor: &DatatypeDescriptor) {
+    if let (Some(object), Value::Object(fields)) =
+        (row.as_object_mut(), datatype_descriptor_json(descriptor))
+    {
+        object.extend(fields);
+    }
+}
 
 // The reference one-way applications use a scalar body. Reject tagged node
 // input instead of misrepresenting a tagged head as an indexed node.
@@ -66,10 +99,17 @@ fn run(operation: &str, fixture: &Value) -> Result<Value, Rejected> {
             for (key, value) in delivery.fields() {
                 record[key] = json!(value);
             }
+            if let Some(d) = delivery.datatype() {
+                descriptor(&mut record, d);
+            }
             Ok(json!({"deliveries":[record]}))
         }
         "encode" => {
-            let binding = Binding::select(transport, version, MEDIA_TYPE_V2)?;
+            let selected = match transport {
+                Transport::Http => MEDIA_TYPE_V2,
+                Transport::WebSocket => WEBSOCKET_SUBPROTOCOL_V2,
+            };
+            let binding = Binding::select(transport, version, selected)?;
             let document = project(fixture["source"].as_str().expect("source"))?;
             let bytes = binding.encode_document(document, Some(application))?;
             let mut hex = String::new();

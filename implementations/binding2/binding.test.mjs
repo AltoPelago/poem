@@ -49,3 +49,17 @@ test('the candidate folds both header spellings and retains authored body dataty
     assert.throws(() => http.encodeDocument(project(':poem=' + fields + '\nmessage = >`Hello`'), 'fifo'),
         { code: 'application' });
 });
+
+test('native send rejects an oversized count before walking slots or calling the carrier', () => {
+    let reads = 0;
+    const body = Array.from({ length: limits.maxEvents - 3 }, () => article);
+    Object.defineProperty(body, 0, { get() { reads++; return article; } });
+    assert.throws(() => http.encode({ ...initiation, body }), { code: 'carrier' });
+    assert.equal(reads, 0);
+    let calls = 0;
+    const binding = Binding.select('http', 2, MEDIA_TYPE_V2, {
+        ...aes, encodeTelex2() { calls++; throw new Error('oversize reached codec'); },
+    });
+    assert.throws(() => binding.encodeDocument([{ ...article, value: 'x'.repeat(limits.maxLineBytes) }]), { code: 'carrier' });
+    assert.equal(calls, 0);
+});
