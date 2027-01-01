@@ -22,7 +22,7 @@ use tokio::time::Instant;
 
 use crate::{MAX_BODY_BYTES, Rejection};
 
-pub const MEDIA_TYPE: &str = "application/vnd.aeon.poem-experiment+telex";
+pub use crate::envelope::MEDIA_TYPE_V1 as MEDIA_TYPE;
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(3);
 const HOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
 const PATH: &str = "/poem";

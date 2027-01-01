@@ -1,7 +1,7 @@
 use aes_telex::TelexRecord;
-use poem::{Message, Rejection};
 use poem_binding2::{
-    Application, Binding, MEDIA_TYPE_V2, Rejected, Transport, WEBSOCKET_SUBPROTOCOL_V2,
+    Application, Binding, MAX_BODY_BYTES, MEDIA_TYPE_V2, Message, Rejected, Rejection, Transport,
+    WEBSOCKET_SUBPROTOCOL_V2,
 };
 
 const ID: &str = "574f9552-ccce-4611-a742-5adaed4acb9f";
@@ -99,7 +99,7 @@ fn invalid_carrier_or_metadata_cannot_be_delivered() {
         Err(Rejected::Carrier)
     );
     assert_eq!(
-        http().decode(&[0; poem::MAX_BODY_BYTES + 1]),
+        http().decode(&[0; MAX_BODY_BYTES + 1]),
         Err(Rejected::Carrier)
     );
     assert_eq!(

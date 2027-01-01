@@ -26,7 +26,7 @@ const HOST_IP: Ipv4Addr = Ipv4Addr::LOCALHOST;
 const PATH: &str = "/poem";
 const MAX_SESSIONS: usize = 16;
 const MAX_WORK: usize = 16;
-pub const SUBPROTOCOL: &str = "poem.telex.v1";
+pub use crate::envelope::WEBSOCKET_SUBPROTOCOL_V1 as SUBPROTOCOL;
 
 pub struct Listener {
     address: SocketAddr,

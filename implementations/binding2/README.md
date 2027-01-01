@@ -18,8 +18,12 @@ No deployment or migration of stored data is enabled here.
 
 ## Validate and deliver
 
-For binding 2, pass the candidate AES module to TypeScript explicitly. Build
-the Rust candidate against the matching local AES crate. Both validate the
+Pass `@altopelago/aeon-aes` 0.22.0-rc.1 as the fourth argument to
+`Binding.select` for TypeScript binding 2. Rust uses the packaged
+`altopelago-aes-telex` 0.6.0-rc.1 crate. The two Rust builds compile the
+[same envelope](../rust/src/envelope.rs) separately so each uses its own
+pinned AES types. Import `Message` and `Rejection` from `poem_binding2`
+for the candidate. Both implementations validate the
 complete bounded carrier, explicit profile and document projection, then
 check canonical bytes and the ordered envelope. The protocol remains
 `poem.v1`. All envelope scalars must be ordinary strings. HTTP one-way
@@ -51,29 +55,29 @@ article = >`Hello`
 
 ## Reproduce the candidate checks
 
-Run from the POEM repository root with `AEON_ROOT` and `AES_ROOT` pointing to
-the candidate source checkouts. Build the AEON TypeScript workspace first.
-Set `CTS_ROOT` to the CTS repository and `AEONITE_SPECS_ROOT` to the matching
-specification checkout. Use the C3 `poem-header-prose-cts-v1-snapshot-0.1`
-lane. The original binding 1 lockfiles stay unchanged. Candidate version
-numbers alone cannot distinguish these providers from registry releases.
+Run from the POEM root. Set `CTS_ROOT` and `AEONITE_SPECS_ROOT` to the
+matching CTS and specification trees for `poem-cts-v1-snapshot-0.3`.
+Before public packages are available, point `CARGO_HOME` at a staged registry
+configuration with the locked AES and AEON Core 0.22.0-rc.1 archives. Set
+`AEON_NPM_ARCHIVES` to the directory of packed AEON 0.22.0-rc.1 tarballs
+and `SANSA_NPM_ARCHIVE` to the SANSA 0.18.0-rc.1 tarball.
 
 ~~~sh
 npm --prefix implementations/typescript ci
-npm --prefix implementations/typescript run build
-node --test implementations/binding2/binding.test.mjs
+python3 -B implementations/binding2/smoke.py
 python3 -B implementations/binding2/build.py test
 python3 -B implementations/binding2/build.py clippy
 python3 -B implementations/binding2/build.py adapter
-python3 -B "$CTS_ROOT/runners/run_downstream.py" --lane poem --specs-root "$AEONITE_SPECS_ROOT" --sut node implementations/binding2/poem-cts.mjs
-python3 -B "$CTS_ROOT/runners/run_downstream.py" --lane poem --specs-root "$AEONITE_SPECS_ROOT" --sut implementations/binding2/target/debug/examples/poem_cts
-python3 -B implementations/binding2/smoke.py
+python3 -B "$CTS_ROOT/runners/run_downstream.py" --lane poem --snapshot poem-cts-v1-snapshot-0.3 --specs-root "$AEONITE_SPECS_ROOT" --sut "${CARGO_TARGET_DIR:-implementations/binding2/target}/debug/examples/poem_cts"
 ~~~
 
-The smoke test packs five AEON TypeScript packages, installs them into a
-temporary directory with the existing POEM dependency lock, and runs the
-generated JavaScript against installed package exports. When `CTS_ROOT` is
-set, it repeats the POEM lane there. The Rust adapter is a generated executable
-linked to the selected local crates. Its AEON input bridge covers the scalar
+The smoke test builds the TypeScript runtime and keeps its binding 1 lock
+separate from the five AEON packages and SANSA used by the adapter.
+It sets `POEM_PROVIDER=installed` for the tests and, when `CTS_ROOT` is
+set, the POEM lane. The Rust adapter's AEON input bridge covers the scalar
 applications here and rejects tagged nodes. The message APIs operate directly
 on indexed AES and canonical Telex.
+
+The 44 cases exercise HTTP encode and receive, and WebSocket receive.
+WebSocket send, network service deployment and persistent queue migration
+remain outside these checks.
