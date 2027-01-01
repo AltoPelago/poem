@@ -4,9 +4,12 @@ use aes_telex::{
     film::FilmStream,
     v2::{self, Nodes},
 };
-use poem::{
-    Message, Rejection, decode_envelope, decode_message, encode_message, envelope_records,
-    wire_limits,
+#[path = "../../rust/src/envelope.rs"]
+mod envelope;
+pub use envelope::{MAX_BODY_BYTES, Message, Rejection};
+use envelope::{
+    MEDIA_TYPE_V1, WEBSOCKET_SUBPROTOCOL_V1, decode_envelope, decode_message, encode_message,
+    envelope_records, wire_limits,
 };
 
 pub const MEDIA_TYPE_V2: &str = "application/vnd.aeon.poem-experiment.v2+telex";
@@ -50,9 +53,9 @@ impl Binding {
     /// HTTP callers must pass one media type and reject any content coding.
     pub fn select(transport: Transport, version: u8, selected: &str) -> Result<Self, Rejected> {
         let accepted = match (transport, version) {
-            (Transport::Http, 1) => selected.eq_ignore_ascii_case(poem::http::MEDIA_TYPE),
+            (Transport::Http, 1) => selected.eq_ignore_ascii_case(MEDIA_TYPE_V1),
             (Transport::Http, 2) => selected.eq_ignore_ascii_case(MEDIA_TYPE_V2),
-            (Transport::WebSocket, 1) => selected == poem::websocket::SUBPROTOCOL,
+            (Transport::WebSocket, 1) => selected == WEBSOCKET_SUBPROTOCOL_V1,
             (Transport::WebSocket, 2) => selected == WEBSOCKET_SUBPROTOCOL_V2,
             _ => false,
         };
@@ -63,7 +66,7 @@ impl Binding {
     }
 
     pub fn decode(self, bytes: &[u8]) -> Result<Message, Rejected> {
-        if bytes.len() > poem::MAX_BODY_BYTES {
+        if bytes.len() > MAX_BODY_BYTES {
             return Err(Rejected::Carrier);
         }
         let message = if self.version == 1 {
