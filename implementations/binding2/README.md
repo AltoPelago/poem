@@ -58,17 +58,20 @@ article = >`Hello`
 Run from the POEM root. Set `CTS_ROOT` and `AEONITE_SPECS_ROOT` to the
 matching CTS and specification trees for `poem-cts-v1-snapshot-0.3`.
 Before public packages are available, point `CARGO_HOME` at a staged registry
-configuration with the locked AES and AEON Core 0.22.0-rc.1 archives. Set
+configuration with AES 0.6.0-rc.1, AEON Core 0.22.0-rc.1 and their locked
+dependencies. Set
 `AEON_NPM_ARCHIVES` to the directory of packed AEON 0.22.0-rc.1 tarballs
 and `SANSA_NPM_ARCHIVE` to the SANSA 0.18.0-rc.1 tarball.
 
 ~~~sh
+set -e
 npm --prefix implementations/typescript ci
 python3 -B implementations/binding2/smoke.py
 python3 -B implementations/binding2/build.py test
 python3 -B implementations/binding2/build.py clippy
 python3 -B implementations/binding2/build.py adapter
-python3 -B "$CTS_ROOT/runners/run_downstream.py" --lane poem --snapshot poem-cts-v1-snapshot-0.3 --specs-root "$AEONITE_SPECS_ROOT" --sut "${CARGO_TARGET_DIR:-implementations/binding2/target}/debug/examples/poem_cts"
+target_dir=$(cd implementations/binding2 && cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+python3 -B "$CTS_ROOT/runners/run_downstream.py" --lane poem --snapshot poem-cts-v1-snapshot-0.3 --specs-root "$AEONITE_SPECS_ROOT" --sut "$target_dir/debug/examples/poem_cts"
 ~~~
 
 The smoke test builds the TypeScript runtime and keeps its binding 1 lock
